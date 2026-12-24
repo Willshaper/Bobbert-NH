@@ -1,14 +1,53 @@
-# Bobbert
+# Bobbert NH
 
-Minecraft 1.7.10 port of [Bobby](https://github.com/Johni0702/bobby), which is a mod that allows for render distances greater than the server's view-distance setting.
+Shows chunks beyond the server's view distance in GT New Horizons 2.9.2 (Minecraft 1.7.10). Every chunk the server
+sends you is saved on your PC, and is shown from there when it's out of the server's reach.
+Client-side only: it works on any server, and the server doesn't need it.
 
-It accomplishes this goal by recording and storing (in `.minecraft/.bobby`) all chunks sent by the server which it
-then can load and display at a later point when the chunk is outside the server's view-distance.
+This is a separate variant of [Bobbert](https://github.com/wahfl2/Bobbert) by wahfl2, reworked for GTNH 2.9.2.
+Please report problems with it here, not there.
 
-Largely based on embeddedt's 1.12 port, [Chunkbert](https://github.com/Asek3/chunkbert).
+## Installing
 
-## Features
+Put the jar from [Releases](../../releases) in your client's `mods` folder, and remove any other Bobbert jar. It needs
+GTNHLib, and is made for Angelica 2.2; GTNH 2.9.2 has both.
 
-- [x] Chunk caching
-- [ ] Extending render distance beyond 32
-- [ ] ~~Multi-world server support~~ (not planned)
+Then set your render distance higher than the server's view distance. You only see places you have visited since you
+installed the mod.
+
+## What's different from the original
+
+- Works with GTNH 2.9.2 and Angelica 2.2.
+- Blocks no longer flicker when a real chunk replaces a saved one.
+- Loading and saving chunks no longer causes long frames.
+- Chunks that the server sends together are unpacked over several frames, which removes most stutters while flying.
+- Forge microblocks and Project Red gates show up in saved chunks.
+- Wayfarer's Map doesn't scan saved chunks.
+
+## Options
+
+In `config/bobbert.cfg`:
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `enabled` | `true` | Saves chunks and shows them outside the server's view distance. |
+| `noBlockEntities` | `true` | Leaves out special models, such as chests, in saved chunks. |
+| `spreadArrivingChunks` | `true` | Unpacks chunks that arrive together over several frames. |
+| `cacheOnLeave` | `true` | Also saves the chunks around you when you leave or change dimension. |
+| `unloadDelaySecs` | `60` | How long chunks outside your render distance stay loaded. |
+| `deleteAfterDays` | `0` | Deletes saved areas that weren't updated for this many days. `0` keeps everything. |
+| `viewDistanceOverwrite` | `0` | View distance of singleplayer worlds. The mod only works in singleplayer when this is set. |
+
+The saved chunks are in `.minecraft/.bobby`. You can delete that folder at any time while the game is closed.
+
+## Building
+
+`./gradlew build` with JDK 25. The jar ends up in `build/libs`.
+
+## Credits and license
+
+- [Bobby](https://github.com/Johni0702/bobby) by Johni0702, the original mod
+- [Chunkbert](https://github.com/Asek3/chunkbert), the 1.12 port by embeddedt
+- [Bobbert](https://github.com/wahfl2/Bobbert) by wahfl2, the 1.7.10 port this is based on
+
+Same license as Bobbert, see [LICENSE.md](LICENSE.md) and [LICENSE.LESSER.md](LICENSE.LESSER.md).
