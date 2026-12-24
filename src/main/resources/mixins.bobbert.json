@@ -10,6 +10,8 @@
     "AnvilChunkLoaderMixin",
     "ChunkBulkPacketMixin",
     "ChunkProviderClientMixin",
+    "EntityRendererMixin",
+    "GameSettingsMixin",
     "IntegratedServerMixin",
     "MinecraftMixin",
     "NetHandlerPlayClientMixin",

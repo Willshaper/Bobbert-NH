@@ -26,9 +26,10 @@ public class BobbertConfig {
     @Config.RangeInt(min = 0)
     public static int deleteAfterDays = 0;
 
-    // @Config.Comment("Changes the maximum value configurable for Render Distance.\n\nRequires Sodium.")
-    // @Config.RangeInt(min = 2)
-    // public static int maxRenderDistance = 32;
+    @Config.Comment("The highest render distance that you can choose in the video settings, in chunks.\nEvery chunk in range takes memory: 64 has four times as many as 32.")
+    @Config.RangeInt(min = 32, max = 96)
+    @Config.RequiresMcRestart
+    public static int maxRenderDistance = 64;
 
     @Config.Comment("Overwrites the view-distance of the integrated server.\nThis allows Bobby to be useful in Singleplayer.\n\nDisabled when at 0.\nBobby is active in singleplayer only if this is enabled.\nRequires re-log to en-/disable.")
     @Config.RangeInt(min = 0)

@@ -13,12 +13,13 @@ Put the jar from [Releases](../../releases) in your client's `mods` folder, and 
 GTNHLib, and is made for Angelica 2.2; GTNH 2.9.2 has both.
 
 Then set your render distance higher than the server's view distance. You only see places you have visited since you
-installed the mod.
+installed the mod. The slider goes up to 64 chunks; `maxRenderDistance` raises that to 96.
 
 ## What's different from the original
 
 - Works with GTNH 2.9.2 and Angelica 2.2.
 - Blocks no longer flicker when a real chunk replaces a saved one.
+- Render distances above 32 chunks, up to 96.
 - Loading and saving chunks no longer causes long frames.
 - Chunks that the server sends together are unpacked over several frames, which removes most stutters while flying.
 - Forge microblocks and Project Red gates show up in saved chunks.
@@ -44,6 +45,7 @@ In `config/bobbert.cfg`:
 | Option | Default | What it does |
 | --- | --- | --- |
 | `enabled` | `true` | Saves chunks and shows them outside the server's view distance. |
+| `maxRenderDistance` | `64` | The highest render distance in the video settings, 32 to 96. Needs a restart. Every chunk in range takes memory: 64 has four times as many as 32, and 96 nine times. |
 | `noBlockEntities` | `true` | Leaves out special models, such as chests, in saved chunks. |
 | `spreadArrivingChunks` | `true` | Unpacks chunks that arrive together over several frames. |
 | `cacheOnLeave` | `true` | Also saves the chunks around you when you leave or change dimension. |
