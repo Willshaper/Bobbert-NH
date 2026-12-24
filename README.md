@@ -24,6 +24,19 @@ installed the mod.
 - Forge microblocks and Project Red gates show up in saved chunks.
 - Wayfarer's Map doesn't scan saved chunks.
 
+## Stutters
+
+Stutters per minute while flying around a base on a server, with chunks unpacked all at once and spread over frames:
+
+| Frames that took | All at once | Spread |
+| --- | --- | --- |
+| over 10 ms | 520 | 87 |
+| over 20 ms | 150 | 4 |
+| over 35 ms | 8 | 0 |
+
+Measured in one game with the same settings: render distance 32, server view distance 8, vsync at 144 Hz (a normal
+frame takes 7 ms). Your numbers will differ.
+
 ## Options
 
 In `config/bobbert.cfg`:
