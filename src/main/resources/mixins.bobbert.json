@@ -8,10 +8,15 @@
   "package": "com.wahfl2.bobbert.mixin",
   "client": [
     "AnvilChunkLoaderMixin",
+    "ChunkBulkPacketMixin",
     "ChunkProviderClientMixin",
     "IntegratedServerMixin",
     "MinecraftMixin",
     "NetHandlerPlayClientMixin",
-    "angelica.AngelicaWorldClientMixin"
+    "NetworkManagerMixin",
+    "WorldClientMixin",
+    "angelica.AngelicaSectionManagerMixin",
+    "angelica.AngelicaWorldRendererMixin",
+    "angelica.AngelicaMeshingTaskMixin"
   ]
 }

@@ -4,6 +4,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.WorldClient;
 import net.minecraft.client.settings.GameSettings;
 import net.minecraft.profiler.Profiler;
+import net.minecraft.util.Timer;
 
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
@@ -12,6 +13,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
+import com.wahfl2.bobbert.chunk.ChunkSpreader;
 import com.wahfl2.bobbert.chunk.FakeChunkManager;
 import com.wahfl2.bobbert.ext.IChunkProviderClient;
 
@@ -28,8 +30,22 @@ public class MinecraftMixin {
     @Shadow
     public GameSettings gameSettings;
 
+    @Shadow
+    private Timer timer;
+
+    @Inject(
+        method = "loadWorld(Lnet/minecraft/client/multiplayer/WorldClient;Ljava/lang/String;)V",
+        at = @At("HEAD"))
+    private void bobbyLeaveWorld(WorldClient world, String message, CallbackInfo ci) {
+        if (world == null) {
+            ChunkSpreader.clear();
+            FakeChunkManager.closeCurrent();
+        }
+    }
+
     @Inject(method = "runGameLoop", at = @At(value = "CONSTANT", args = "stringValue=tick"))
     private void bobbyUpdate(CallbackInfo ci) {
+        ChunkSpreader.onFrame(timer.elapsedTicks > 0, timer.renderPartialTicks);
         if (theWorld == null) {
             return;
         }
@@ -42,11 +58,12 @@ public class MinecraftMixin {
         mcProfiler.startSection("bobbyUpdate");
 
         int maxFps = gameSettings.limitFramerate;
-        long frameTime = 1_000_000_000 / (maxFps == GameSettings.Options.FRAMERATE_LIMIT.getValueMax() ? 120 : maxFps);
+        boolean unlimited = maxFps <= 0 || maxFps >= GameSettings.Options.FRAMERATE_LIMIT.getValueMax();
+        long frameTime = 1_000_000_000L / (unlimited ? 120 : maxFps);
         // Arbitrarily choosing 1/4 of frame time as our max budget, that way we're hopefully not noticeable.
         long frameBudget = frameTime / 4;
-        long timeLimit = (System.nanoTime() / 1000000L) + frameBudget;
-        bobbyChunkManager.update(() -> (System.nanoTime() / 1000000L) < timeLimit);
+        long timeLimit = System.nanoTime() + frameBudget;
+        bobbyChunkManager.update(() -> System.nanoTime() - timeLimit < 0);
 
         mcProfiler.endSection();
     }

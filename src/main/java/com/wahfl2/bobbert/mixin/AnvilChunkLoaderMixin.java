@@ -1,38 +1,36 @@
 package com.wahfl2.bobbert.mixin;
 
-import net.minecraft.nbt.NBTTagCompound;
-import net.minecraft.nbt.NBTTagList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+
 import net.minecraft.world.chunk.storage.AnvilChunkLoader;
 
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Redirect;
 
-import com.wahfl2.bobbert.ext.AnvilChunkLoaderExt;
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+import com.wahfl2.bobbert.chunk.FakeChunkStorage;
 
+/** The cache writes the blocks of a chunk on its own thread. Tile entities are not safe there, entities not wanted. */
 @Mixin(AnvilChunkLoader.class)
-public abstract class AnvilChunkLoaderMixin implements AnvilChunkLoaderExt {
+public class AnvilChunkLoaderMixin {
 
     @Unique
-    private boolean chunkbert$loadTes = true;
+    private static final List<?>[] bobbert$NO_ENTITIES = {};
 
-    @Override
-    public void chunkbert$setLoadsTileEntities(boolean b) {
-        chunkbert$loadTes = b;
+    @ModifyExpressionValue(
+        method = "writeChunkToNBT",
+        at = @At(value = "FIELD", target = "Lnet/minecraft/world/chunk/Chunk;entityLists:[Ljava/util/List;"))
+    private List<?>[] bobbert$noEntities(List<?>[] entityLists) {
+        return (Object) this instanceof FakeChunkStorage ? bobbert$NO_ENTITIES : entityLists;
     }
 
-    @Redirect(
-        method = "loadEntities",
-        at = @At(
-            value = "INVOKE",
-            target = "Lnet/minecraft/nbt/NBTTagCompound;getTagList(Ljava/lang/String;I)Lnet/minecraft/nbt/NBTTagList;"))
-    private NBTTagList getTagList(NBTTagCompound compound, String key, int type) {
-        if (!chunkbert$loadTes) {
-            if (key.equals("TileEntities") || key.equals("TileTicks")) {
-                return new NBTTagList();
-            }
-        }
-        return compound.getTagList(key, type);
+    @ModifyExpressionValue(
+        method = "writeChunkToNBT",
+        at = @At(value = "FIELD", target = "Lnet/minecraft/world/chunk/Chunk;chunkTileEntityMap:Ljava/util/Map;"))
+    private Map<?, ?> bobbert$noTileEntities(Map<?, ?> tileEntities) {
+        return (Object) this instanceof FakeChunkStorage ? Collections.emptyMap() : tileEntities;
     }
 }

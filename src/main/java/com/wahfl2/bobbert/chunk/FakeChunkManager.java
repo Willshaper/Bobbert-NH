@@ -4,19 +4,28 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Deque;
-import java.util.Optional;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.BooleanSupplier;
-import java.util.function.Supplier;
 
 import javax.annotation.Nullable;
 
+import com.wahfl2.bobbert.Bobbert;
 import com.wahfl2.bobbert.compat.LoadedMods;
 import com.wahfl2.bobbert.compat.angelica.ChunkStatus;
 import com.wahfl2.bobbert.compat.angelica.ChunkTrackerHolderWrapper;
 import it.unimi.dsi.fastutil.longs.*;
+import net.minecraft.block.Block;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.entity.EntityPlayerSP;
 import net.minecraft.client.multiplayer.ChunkProviderClient;
@@ -24,10 +33,10 @@ import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.multiplayer.WorldClient;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.server.integrated.IntegratedServer;
+import net.minecraft.tileentity.TileEntity;
 import net.minecraft.world.chunk.Chunk;
 import net.minecraft.world.storage.ISaveFormat;
 import net.minecraft.world.storage.ISaveHandler;
-import net.minecraft.world.storage.ThreadedFileIOBase;
 
 import org.apache.commons.lang3.tuple.ImmutablePair;
 import org.apache.commons.lang3.tuple.Pair;
@@ -35,21 +44,35 @@ import org.apache.commons.lang3.tuple.Pair;
 import com.wahfl2.bobbert.BobbertConfig;
 import com.wahfl2.bobbert.util.ChunkPos;
 
-import io.netty.util.concurrent.DefaultThreadFactory;
-import it.unimi.dsi.fastutil.objects.ObjectIterator;
 
 public class FakeChunkManager {
 
     private static final String FALLBACK_LEVEL_NAME = "bobby-fallback";
     private static final Minecraft client = Minecraft.getMinecraft();
+    private static final int MAX_VIEW_DISTANCE = 32;
+    private static final long REVIVE_NANOS = 500_000_000L;
+
+    /** The manager of the current world, for the mesh builder threads. */
+    private static volatile @Nullable FakeChunkManager current;
 
     private final WorldClient world;
     private final ChunkProviderClient clientChunkManager;
-    private int ticksSinceLastSave;
     private final FakeChunkStorage storage;
     private final FakeChunkStorage fallbackStorage;
 
     private final Long2ObjectMap<Chunk> fakeChunks = Long2ObjectMaps.synchronize(new Long2ObjectOpenHashMap<>());
+    // Every chunk that was fake at some point. A mesh build can still be running on the fake version of a chunk just
+    // after the real one replaced it.
+    private final Set<Long> everFake = ConcurrentHashMap.newKeySet();
+    private final Set<Block> skippedBlocks = ConcurrentHashMap.newKeySet();
+    // The fake chunks that came from the disk. The others are real chunks that the server unloaded.
+    private final Set<Long> fromDisk = ConcurrentHashMap.newKeySet();
+    // The real chunk that is being unloaded
+    private @Nullable Chunk unloading;
+    private final ChunkSaver saver;
+    // Unloaded chunks whose tile entities are about to be told so by the world, and when that happened
+    private final Deque<Pair<Chunk, Long>> justUnloaded = new ArrayDeque<>();
+    private final Map<Long, Arrival> arrivals = new ConcurrentHashMap<>();
     private int centerX, centerZ, viewDistance;
     private final Long2LongMap toBeUnloaded = new Long2LongOpenHashMap();
     // Contains chunks in order to be unloaded. We keep the chunk and time so we can cross-reference it with
@@ -57,15 +80,20 @@ public class FakeChunkManager {
     // to remove entries from the middle of the queue.
     private final Deque<Pair<Long, Long>> unloadQueue = new ArrayDeque<>();
 
-    // There unfortunately is only a synchronous api for loading chunks (even though that one just waits on a
-    // CompletableFuture, annoying but oh well), so we call that blocking api from a separate thread pool.
-    // The size of the pool must be sufficiently large such that there is always at least one query operation
-    // running, as otherwise the storage io worker will start writing chunks which slows everything down to a crawl.
     private static final ExecutorService loadExecutor = Executors
-        .newFixedThreadPool(8, new DefaultThreadFactory("bobby-loading", true));
+        .newFixedThreadPool(4, ChunkSaver.backgroundThreads("loading"));
     private final Long2ObjectMap<LoadingJob> loadingJobs = new Long2ObjectOpenHashMap<>();
+    private final Queue<LoadingJob> finishedJobs = new ConcurrentLinkedQueue<>();
 
-    public FakeChunkManager(WorldClient world, ChunkProviderClient clientChunkManager) {
+    public static @Nullable FakeChunkManager create(WorldClient world, ChunkProviderClient provider) {
+        boolean active = BobbertConfig.enabled
+            && (client.getIntegratedServer() == null || BobbertConfig.viewDistanceOverwrite != 0);
+        closeCurrent();
+        current = active ? new FakeChunkManager(world, provider) : null;
+        return current;
+    }
+
+    private FakeChunkManager(WorldClient world, ChunkProviderClient clientChunkManager) {
         this.world = world;
         this.clientChunkManager = clientChunkManager;
 
@@ -77,6 +105,11 @@ public class FakeChunkManager {
             .resolve("DIM" + world.provider.dimensionId);
 
         storage = FakeChunkStorage.getFor(storagePath.toFile());
+        saver = new ChunkSaver(storage);
+        if (BobbertConfig.deleteAfterDays > 0) {
+            int days = BobbertConfig.deleteAfterDays;
+            ChunkSaver.runInBackground(() -> storage.deleteOld(days));
+        }
 
         FakeChunkStorage fallbackStorage = null;
         ISaveFormat levelStorage = client.getSaveLoader();
@@ -85,8 +118,7 @@ public class FakeChunkManager {
             File worldDirectory = handler.getWorldDirectory();
             if (world.provider.getSaveFolder() != null)
                 worldDirectory = new File(worldDirectory, world.provider.getSaveFolder());
-            File regionDirectory = new File(worldDirectory, "region");
-            fallbackStorage = FakeChunkStorage.getFor(regionDirectory);
+            fallbackStorage = FakeChunkStorage.getFor(worldDirectory);
         }
         this.fallbackStorage = fallbackStorage;
     }
@@ -95,23 +127,199 @@ public class FakeChunkManager {
         return fakeChunks.get(ChunkPos.toLong(x, z));
     }
 
-    public FakeChunkStorage getStorage() {
-        return storage;
+    /** Writes what is still waiting to be cached. */
+    public static void closeCurrent() {
+        FakeChunkManager manager = current;
+        current = null;
+        if (manager != null) {
+            if (BobbertConfig.cacheOnLeave) {
+                manager.saveLoadedChunks();
+            }
+            manager.saver.finish();
+        }
+    }
+
+    private void saveLoadedChunks() {
+        for (int x = centerX - MAX_VIEW_DISTANCE; x <= centerX + MAX_VIEW_DISTANCE; x++) {
+            for (int z = centerZ - MAX_VIEW_DISTANCE; z <= centerZ + MAX_VIEW_DISTANCE; z++) {
+                long pos = ChunkPos.toLong(x, z);
+                Chunk chunk = (Chunk) clientChunkManager.chunkMapping.getValueByKey(pos);
+                // An arrival still waits for its tile entities, the cached version is the better one
+                if (chunk != null && !arrivals.containsKey(pos) && !isWaitingForData(chunk)) {
+                    saver.add(chunk);
+                }
+            }
+        }
+    }
+
+    public static boolean isShown(int chunkX, int chunkZ) {
+        FakeChunkManager manager = current;
+        return manager != null && manager.getChunk(chunkX, chunkZ) != null;
+    }
+
+    public static boolean isFromDisk(int chunkX, int chunkZ) {
+        FakeChunkManager manager = current;
+        return manager != null && manager.fromDisk.contains(ChunkPos.toLong(chunkX, chunkZ));
+    }
+
+    /** Whether the blocks of a real chunk are coming in where a fake one was shown until now. */
+    public static boolean isReplacingFake(int chunkX, int chunkZ) {
+        Arrival arrival = getArrival(chunkX, chunkZ);
+        return arrival != null && !arrival.hasBlocks();
+    }
+
+    /** Whether this section has to keep its mesh for now. It is drawn again later. */
+    public static boolean holdRebuild(int chunkX, int sectionY, int chunkZ) {
+        Arrival arrival = getArrival(chunkX, chunkZ);
+        if (arrival == null) return false;
+        arrival.hold(sectionY);
+        return true;
+    }
+
+    private static @Nullable Arrival getArrival(int chunkX, int chunkZ) {
+        FakeChunkManager manager = current;
+        return manager == null || manager.arrivals.isEmpty() ? null
+            : manager.arrivals.get(ChunkPos.toLong(chunkX, chunkZ));
+    }
+
+    static void runInBackground(Runnable task) {
+        loadExecutor.execute(task);
+    }
+
+    /** Whether the block or a direct neighbour is, or recently was, in a fake chunk. */
+    public static boolean wasFakeNear(int x, int z) {
+        FakeChunkManager manager = current;
+        if (manager == null) return false;
+        for (int cx = (x - 1) >> 4; cx <= (x + 1) >> 4; cx++) {
+            for (int cz = (z - 1) >> 4; cz <= (z + 1) >> 4; cz++) {
+                if (manager.everFake.contains(ChunkPos.toLong(cx, cz))) return true;
+            }
+        }
+        return false;
+    }
+
+    public static void logSkippedBlock(Block block, int x, int y, int z, Throwable e) {
+        FakeChunkManager manager = current;
+        if (manager != null && manager.skippedBlocks.add(block)) {
+            Bobbert.LOG.warn(
+                "Skipped drawing {} at {}, {}, {} in or next to a cached chunk (logged once per block)",
+                block.getUnlocalizedName(),
+                x,
+                y,
+                z,
+                e);
+        }
+    }
+
+    public void onRealChunkLoading(int x, int z) {
+        // The renderer keeps its sections, they are rebuilt once the real blocks are in.
+        cancelLoad(x, z);
+        long pos = ChunkPos.toLong(x, z);
+        fromDisk.remove(pos);
+        boolean near = Math.abs(x - centerX) <= 1 && Math.abs(z - centerZ) <= 1;
+        Chunk fake = fakeChunks.remove(pos);
+        if (fake != null && LoadedMods.ANGELICA && !near) {
+            arrivals.put(pos, new Arrival(fake));
+        }
+    }
+
+    public void beforeRealChunkUnload(int x, int z) {
+        unloading = (Chunk) clientChunkManager.chunkMapping.getValueByKey(ChunkPos.toLong(x, z));
+    }
+
+    public void afterRealChunkUnload(int x, int z) {
+        Chunk chunk = unloading;
+        unloading = null;
+        if (chunk != null) {
+            Arrival arrival = arrivals.remove(ChunkPos.toLong(x, z));
+            if (arrival != null && !arrival.hasAllTileEntities(chunk)) {
+                // Gone again before its tile entities were in, the old version is the better one
+                chunk = arrival.fake;
+            } else if (!isWaitingForData(chunk)) {
+                saver.add(chunk);
+            }
+            if (Math.abs(x - centerX) <= viewDistance && Math.abs(z - centerZ) <= viewDistance) {
+                showUnloaded(chunk);
+            }
+        } else if (getChunk(x, z) != null) {
+            // There was no real chunk, so this unload went to our fake one, which is still here.
+            notifyAdded(x, z);
+        }
+    }
+
+    private static boolean isWaitingForData(Chunk chunk) {
+        if (LoadedMods.ANGELICA) {
+            for (Object tile : chunk.chunkTileEntityMap.values()) {
+                if (ChunkTrackerHolderWrapper.isWaitingForData((TileEntity) tile)) return true;
+            }
+        }
+        return false;
+    }
+
+    /** Keeps showing the chunk itself. Its mesh is still right, so nothing is redrawn. */
+    private void showUnloaded(Chunk chunk) {
+        show(chunk);
+        justUnloaded.add(new ImmutablePair<>(chunk, System.nanoTime()));
+    }
+
+    private void show(Chunk chunk) {
+        long pos = ChunkPos.toLong(chunk.xPosition, chunk.zPosition);
+        everFake.add(pos);
+        fakeChunks.put(pos, chunk);
+        notifyAdded(chunk.xPosition, chunk.zPosition);
+    }
+
+    private void redraw(int x, int z) {
+        world.markBlockRangeForRenderUpdate(x * 16, 0, z * 16, x * 16 + 15, 256, z * 16 + 15);
+    }
+
+    private void finishArrivals() {
+        for (Map.Entry<Long, Arrival> entry : arrivals.entrySet()) {
+            int x = ChunkPos.getPackedX(entry.getKey()), z = ChunkPos.getPackedZ(entry.getKey());
+            Arrival arrival = entry.getValue();
+            if (arrival.update(world.getChunkFromChunkCoords(x, z))) {
+                arrivals.remove(entry.getKey());
+                arrival.redraw(world);
+            }
+        }
+    }
+
+    /**
+     * Some tile entities invalidate themselves when their chunk unloads, which the world tells them in its next tick.
+     * The chunk would drop those, so this has to run right after that and before anything is drawn.
+     */
+    public static void reviveTileEntities() {
+        FakeChunkManager manager = current;
+        if (manager == null) return;
+        long now = System.nanoTime();
+        Iterator<Pair<Chunk, Long>> iterator = manager.justUnloaded.iterator();
+        while (iterator.hasNext()) {
+            Pair<Chunk, Long> entry = iterator.next();
+            Chunk chunk = entry.getLeft();
+            if (manager.getChunk(chunk.xPosition, chunk.zPosition) == chunk) {
+                for (Object tile : chunk.chunkTileEntityMap.values()) {
+                    ((TileEntity) tile).tileEntityInvalid = false;
+                }
+                if (now - entry.getRight() < REVIVE_NANOS) continue;
+            }
+            iterator.remove();
+        }
+    }
+
+    private void notifyAdded(int x, int z) {
+        if (LoadedMods.ANGELICA) {
+            ChunkTrackerHolderWrapper.get(world)
+                .onChunkStatusAdded(x, z, ChunkStatus.FLAG_ALL);
+        }
     }
 
     public void update(BooleanSupplier shouldKeepTicking) {
-        // Once a minute, force chunks to disk
-        if (++ticksSinceLastSave > 20 * 60) {
-            // completeAll is blocking, so we run it on the io pool
-            ThreadedFileIOBase.threadedIOInstance.queueIO(storage::writeNextIO);
-
-            ticksSinceLastSave = 0;
-        }
-
         EntityPlayerSP player = client.thePlayer;
         if (player == null) {
             return;
         }
+
+        finishArrivals();
 
         long time = System.nanoTime() / 1000000L;
 
@@ -137,6 +345,7 @@ public class FakeChunkManager {
             }
 
             // Then check which one we need to load
+            List<LoadingJob> newJobs = new ArrayList<>();
             for (int x = newCenterX - newViewDistance; x <= newCenterX + newViewDistance; x++) {
                 boolean xOutsideOld = x < oldCenterX - oldViewDistance || x > oldCenterX + oldViewDistance;
                 for (int z = newCenterZ - newViewDistance; z <= newCenterZ + newViewDistance; z++) {
@@ -149,17 +358,33 @@ public class FakeChunkManager {
                         // Not removing it from [unloadQueue], we check [toBeUnloaded] when we poll it.
 
                         // If there already is a chunk loaded, there's nothing to do
-                        if (clientChunkManager.chunkMapping.containsItem(chunkPos)) {
+                        if (clientChunkManager.chunkMapping.containsItem(chunkPos)
+                            || fakeChunks.containsKey(chunkPos)) {
+                            continue;
+                        }
+
+                        // Not written yet, so the disk has an older version at best
+                        Chunk unsaved = saver.getUnsaved(chunkPos);
+                        if (unsaved != null) {
+                            showUnloaded(unsaved);
+                            redraw(x, z);
                             continue;
                         }
 
                         // All good, load it
                         LoadingJob loadingJob = new LoadingJob(x, z);
                         loadingJobs.put(chunkPos, loadingJob);
-                        loadExecutor.execute(loadingJob);
+                        newJobs.add(loadingJob);
                     }
                 }
             }
+
+            // Nearest first
+            newJobs.sort(Comparator.comparingInt(job -> {
+                int dx = job.x - newCenterX, dz = job.z - newCenterZ;
+                return dx * dx + dz * dz;
+            }));
+            newJobs.forEach(loadExecutor::execute);
 
             this.centerX = newCenterX;
             this.centerZ = newCenterZ;
@@ -196,7 +421,7 @@ public class FakeChunkManager {
             }
 
             // This chunk is due for unloading
-            unload(ChunkPos.getPackedX(chunkPos), ChunkPos.getPackedZ(chunkPos), false);
+            unload(ChunkPos.getPackedX(chunkPos), ChunkPos.getPackedZ(chunkPos));
 
             if (countSinceLastThrottleCheck++ > 10) {
                 countSinceLastThrottleCheck = 0;
@@ -206,27 +431,28 @@ public class FakeChunkManager {
             }
         }
 
-        ObjectIterator<LoadingJob> loadingJobsIter = this.loadingJobs.values()
-            .iterator();
-        while (loadingJobsIter.hasNext()) {
-            LoadingJob loadingJob = loadingJobsIter.next();
-
-            // noinspection OptionalAssignedToNull
-            if (loadingJob.result == null) {
-                continue; // still loading
+        LoadingJob loadingJob;
+        while ((loadingJob = finishedJobs.peek()) != null) {
+            if (!loadingJob.cancelled && loadingJob.result != null) {
+                boolean complete;
+                while (!(complete = loadingJob.result.step()) && shouldKeepTicking.getAsBoolean());
+                if (!complete) {
+                    return; // continue with it in the next frame
+                }
+                load(loadingJob.result.chunk);
             }
 
-            // Done loading
-            loadingJobsIter.remove();
-
-            client.mcProfiler.startSection("loadFakeChunk");
-            loadingJob.complete();
-            client.mcProfiler.endSection();
+            finishedJobs.remove();
+            if (!loadingJob.cancelled) {
+                loadingJobs.remove(ChunkPos.toLong(loadingJob.x, loadingJob.z));
+            }
 
             if (!shouldKeepTicking.getAsBoolean()) {
-                break;
+                return;
             }
         }
+
+        saver.work(shouldKeepTicking);
     }
 
     private @Nullable Pair<NBTTagCompound, FakeChunkStorage> loadTag(int x, int z) {
@@ -244,44 +470,29 @@ public class FakeChunkManager {
                 }
             }
         } catch (IOException e) {
-            e.printStackTrace();
+            Bobbert.LOG.warn("Could not read cached chunk {}, {}", x, z, e);
         }
         return null;
     }
 
-    public void load(int x, int z, NBTTagCompound tag, FakeChunkStorage storage) {
-        Supplier<Chunk> chunkSupplier = storage.deserialize(new ChunkPos(x, z), tag, world);
-        if (chunkSupplier == null) {
-            return;
+    private void load(Chunk chunk) {
+        fromDisk.add(ChunkPos.toLong(chunk.xPosition, chunk.zPosition));
+        show(chunk);
+        // Angelica draws a chunk once its neighbours are there, so usually nothing next to this one is drawn yet
+        if (!LoadedMods.ANGELICA || ChunkTrackerHolderWrapper.drawsWithoutNeighbours()) {
+            redraw(chunk.xPosition, chunk.zPosition);
         }
-        load(x, z, chunkSupplier.get());
     }
 
-    protected void load(int x, int z, Chunk chunk) {
-        fakeChunks.put(ChunkPos.toLong(x, z), chunk);
-        if (LoadedMods.ANGELICA) {
-            ChunkTrackerHolderWrapper.get(world).onChunkStatusAdded(x, z, ChunkStatus.FLAG_ALL);
-        }
-
-        world.markBlockRangeForRenderUpdate(x * 16, 0, z * 16, x * 16 + 15, 256, z * 16 + 15);
-    }
-
-    public boolean unload(int x, int z, boolean willBeReplaced) {
+    private void unload(int x, int z) {
         cancelLoad(x, z);
         Chunk chunk = fakeChunks.remove(ChunkPos.toLong(x, z));
-        if (chunk != null) {
-            chunk.onChunkUnload();
-            /* TODO fix lighting */
-
-            world.loadedTileEntityList.removeAll(chunk.chunkTileEntityMap.values());
-
-            if (LoadedMods.ANGELICA && !willBeReplaced) {
-                ChunkTrackerHolderWrapper.get(world).onChunkStatusRemoved(x, z, ChunkStatus.FLAG_ALL);
-            }
-
-            return true;
+        fromDisk.remove(ChunkPos.toLong(x, z));
+        // For the world the chunk is long gone, so only the renderer has to be told.
+        if (chunk != null && LoadedMods.ANGELICA) {
+            ChunkTrackerHolderWrapper.get(world)
+                .onChunkStatusRemoved(x, z, ChunkStatus.FLAG_ALL);
         }
-        return false;
     }
 
     private void cancelLoad(int x, int z) {
@@ -294,7 +505,7 @@ public class FakeChunkManager {
     private static String getCurrentWorldOrServerName() {
         IntegratedServer integratedServer = client.getIntegratedServer();
         if (integratedServer != null) {
-            return integratedServer.getWorldName();
+            return integratedServer.getFolderName();
         }
 
         ServerData serverInfo = client.func_147104_D();
@@ -314,8 +525,7 @@ public class FakeChunkManager {
         private final int x;
         private final int z;
         private volatile boolean cancelled;
-        @SuppressWarnings("OptionalUsedAsFieldOrParameterType") // null while loading, empty() if no chunk was found
-        private volatile Optional<Supplier<Chunk>> result;
+        private volatile @Nullable PendingChunk result;
 
         public LoadingJob(int x, int z) {
             this.x = x;
@@ -327,14 +537,16 @@ public class FakeChunkManager {
             if (cancelled) {
                 return;
             }
-            result = Optional.ofNullable(loadTag(x, z))
-                .map(
-                    it -> it.getRight()
-                        .deserialize(new ChunkPos(x, z), it.getLeft(), world));
-        }
-
-        public void complete() {
-            result.ifPresent(it -> load(x, z, it.get()));
+            try {
+                Pair<NBTTagCompound, FakeChunkStorage> tag = loadTag(x, z);
+                if (tag != null) {
+                    result = tag.getRight()
+                        .deserialize(new ChunkPos(x, z), tag.getLeft(), world);
+                }
+            } catch (Exception | LinkageError e) {
+                Bobbert.LOG.warn("Could not load cached chunk {}, {}", x, z, e);
+            }
+            finishedJobs.add(this);
         }
     }
 }
