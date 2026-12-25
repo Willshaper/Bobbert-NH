@@ -31,4 +31,8 @@ public class RenderDistance {
     public static int limit(int distance) {
         return Math.min(distance, NORMAL_MAX);
     }
+
+    public static float limitBlocks(float distance) {
+        return Math.min(distance, NORMAL_MAX * 16);
+    }
 }

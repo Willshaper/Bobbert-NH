@@ -3,6 +3,7 @@ package com.wahfl2.bobbert;
 import com.gtnewhorizon.gtnhlib.config.Config;
 
 @Config(modid = Bobbert.MODID)
+@Config.LangKeyPattern(pattern = "%mod.%cat.%field")
 public class BobbertConfig {
 
     @Config.Comment("Cache chunks and show them outside the server's view distance.")
@@ -25,6 +26,10 @@ public class BobbertConfig {
     @Config.Comment("Deletes the parts of a cache that were not updated for this many days, when you enter that dimension.\n\nDisabled when at 0.")
     @Config.RangeInt(min = 0)
     public static int deleteAfterDays = 0;
+
+    @Config.Comment("When the cache of a dimension is bigger than this, deletes the parts that were not updated for the longest time until it fits, when you enter that dimension.\nIn megabytes.\n\nDisabled when at 0.")
+    @Config.RangeInt(min = 0)
+    public static int maxCacheMegabytes = 0;
 
     @Config.Comment("The highest render distance that you can choose in the video settings, in chunks.\nEvery chunk in range takes memory: 64 has four times as many as 32.")
     @Config.RangeInt(min = 32, max = 96)

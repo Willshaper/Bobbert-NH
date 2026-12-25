@@ -10,11 +10,14 @@ import cpw.mods.fml.common.event.FMLPreInitializationEvent;
 @Mod(
     modid = Bobbert.MODID,
     version = Tags.VERSION,
-    name = "Bobbert",
-    acceptedMinecraftVersions = "[1.7.10]")
+    name = Bobbert.NAME,
+    acceptedMinecraftVersions = "[1.7.10]",
+    acceptableRemoteVersions = "*",
+    guiFactory = "com.wahfl2.bobbert.client.ConfigScreenFactory")
 public class Bobbert {
 
     public static final String MODID = "bobbert";
+    public static final String NAME = "Bobbert NH";
     public static final Logger LOG = LogManager.getLogger(MODID);
 
     @Mod.Instance(MODID)

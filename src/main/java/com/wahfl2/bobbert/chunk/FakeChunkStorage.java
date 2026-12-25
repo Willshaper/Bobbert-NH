@@ -1,26 +1,25 @@
 package com.wahfl2.bobbert.chunk;
 
-import java.io.DataInputStream;
-import java.io.DataOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 import net.minecraft.block.Block;
 import net.minecraft.client.multiplayer.WorldClient;
-import net.minecraft.nbt.CompressedStreamTools;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.nbt.NBTTagList;
 import net.minecraft.world.ChunkPosition;
 import net.minecraft.world.chunk.Chunk;
 import net.minecraft.world.chunk.storage.AnvilChunkLoader;
 import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
-import net.minecraft.world.chunk.storage.RegionFileCache;
 
 import com.wahfl2.bobbert.Bobbert;
-import com.wahfl2.bobbert.util.ChunkPos;
 
 public class FakeChunkStorage extends AnvilChunkLoader {
 
@@ -32,23 +31,19 @@ public class FakeChunkStorage extends AnvilChunkLoader {
         return new FakeChunkStorage(file);
     }
 
-    public NBTTagCompound loadTag(ChunkPos pos) throws IOException {
-        // Reading from a region that does not exist would create an empty file for it
-        if (!new File(this.chunkSaveLocation, "region/r." + (pos.x >> 5) + "." + (pos.z >> 5) + ".mca").exists()) {
-            return null;
-        }
-        try (DataInputStream stream = RegionFileCache.getChunkInputStream(this.chunkSaveLocation, pos.x, pos.z)) {
-            return stream == null ? null : CompressedStreamTools.read(stream);
-        }
+    public NBTTagCompound loadTag(int x, int z) throws IOException {
+        return RegionFiles.read(this.chunkSaveLocation, x, z);
     }
 
     /** Reads everything but the tile entities. Can be called on any thread. */
-    public PendingChunk deserialize(ChunkPos pos, NBTTagCompound tag, WorldClient world) {
-        Object[] data = this.checkedReadChunkFromNBT__Async(world, pos.x, pos.z, tag);
+    public PendingChunk deserialize(int x, int z, NBTTagCompound tag, WorldClient world) {
+        EmptyArrays.dropUnusedBits(tag.getCompoundTag("Level"));
+        Object[] data = this.checkedReadChunkFromNBT__Async(world, x, z, tag);
         if (data == null) {
             return null;
         }
         Chunk chunk = (Chunk) data[0];
+        EmptyArrays.shareEmptyLight(chunk);
         NBTTagCompound level = ((NBTTagCompound) data[1]).getCompoundTag("Level");
         return new PendingChunk(world, chunk, level.getTagList("TileEntities", 10), findTilePositions(chunk));
     }
@@ -82,21 +77,38 @@ public class FakeChunkStorage extends AnvilChunkLoader {
         level.setTag("TileEntities", tileEntities);
         level.removeTag("TileTicks");
 
-        try (DataOutputStream stream = RegionFileCache
-            .getChunkOutputStream(this.chunkSaveLocation, chunk.xPosition, chunk.zPosition)) {
-            CompressedStreamTools.write(root, stream);
-        }
+        RegionFiles.write(this.chunkSaveLocation, chunk.xPosition, chunk.zPosition, root);
     }
 
-    /** Deletes the parts of the cache (32x32 chunks each) that were not written to for this many days. */
-    public void deleteOld(int days) {
+    /**
+     * Deletes the parts of the cache (32x32 chunks each) that were not written to for this many days, and then the
+     * oldest ones until the rest fits. 0 is no limit.
+     */
+    public void deleteOld(int days, int maxMegabytes) {
         File[] files = new File(this.chunkSaveLocation, "region").listFiles((dir, name) -> name.endsWith(".mca"));
         if (files == null) return;
-        long limit = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(days);
+        Map<File, Long> written = new HashMap<>();
+        long size = 0;
         for (File file : files) {
-            if (file.lastModified() < limit && file.delete()) {
-                Bobbert.LOG.info("Deleted {} from the cache, it was older than {} days", file.getName(), days);
+            written.put(file, file.lastModified());
+            size += file.length();
+        }
+        Arrays.sort(files, Comparator.comparing(written::get));
+
+        long limit = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(days);
+        int deleted = 0;
+        for (File file : files) {
+            boolean tooOld = days > 0 && written.get(file) < limit;
+            boolean tooMuch = maxMegabytes > 0 && size >> 20 >= maxMegabytes;
+            if (!tooOld && !tooMuch) break;
+            long length = file.length();
+            if (file.delete()) {
+                size -= length;
+                deleted++;
             }
+        }
+        if (deleted > 0) {
+            Bobbert.LOG.info("Deleted {} old files from the cache, {} MB are left", deleted, size >> 20);
         }
     }
 }

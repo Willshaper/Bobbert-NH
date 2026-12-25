@@ -41,6 +41,8 @@ class ChunkSaver {
             }, "bobbert-shutdown"));
     }
 
+    private static final int MAX_WAITING = 100;
+
     private final FakeChunkStorage storage;
     private final Deque<Job> queue = new ArrayDeque<>();
     // Everything that is not on the disk yet
@@ -68,6 +70,15 @@ class ChunkSaver {
         return unsaved.get(pos);
     }
 
+    int countUnsaved() {
+        return unsaved.size();
+    }
+
+    /** Whether saving needs the next free time more than loading does. */
+    boolean isBehind() {
+        return queue.size() > MAX_WAITING;
+    }
+
     void work(BooleanSupplier shouldKeepTicking) {
         while (!queue.isEmpty() && shouldKeepTicking.getAsBoolean()) {
             Job job = queue.peekFirst();
@@ -84,6 +95,7 @@ class ChunkSaver {
             EXECUTOR.execute(job);
         }
         queue.clear();
+        EXECUTOR.execute(() -> RegionFiles.closeAll(() -> {}));
     }
 
     static void runInBackground(Runnable task) {

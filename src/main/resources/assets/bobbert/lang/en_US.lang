@@ -1,0 +1,13 @@
+bobbert.general.enabled=Show saved chunks
+bobbert.general.noblockentities=Hide special models in saved chunks
+bobbert.general.unloaddelaysecs=Unload delay (seconds)
+bobbert.general.spreadarrivingchunks=Unpack arriving chunks over several frames
+bobbert.general.cacheonleave=Save nearby chunks when leaving
+bobbert.general.deleteafterdays=Delete saved areas after (days)
+bobbert.general.maxcachemegabytes=Biggest cache per dimension (MB)
+bobbert.general.maxrenderdistance=Highest render distance (chunks)
+bobbert.general.viewdistanceoverwrite=Singleplayer view distance (chunks)
+
+bobbert.info.off=Bobbert is off in this world.
+bobbert.info.chunks=Saved chunks shown: %s, loading: %s, waiting to be saved: %s
+bobbert.info.cache=Saved for this world or server: %s MB in %s

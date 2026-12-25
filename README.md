@@ -21,6 +21,8 @@ installed the mod. The slider goes up to 64 chunks; `maxRenderDistance` raises t
 - Blocks no longer flicker when a real chunk replaces a saved one.
 - Render distances above 32 chunks, up to 96.
 - Loading and saving chunks no longer causes long frames.
+- Saved chunks take less memory, which matters most at large render distances.
+- The chunks around you are saved when you leave, and old ones can be deleted by age or total size.
 - Chunks that the server sends together are unpacked over several frames, which removes most stutters while flying.
 - Forge microblocks and Project Red gates show up in saved chunks.
 - Wayfarer's Map doesn't scan saved chunks.
@@ -40,7 +42,7 @@ frame takes 7 ms). Your numbers will differ.
 
 ## Options
 
-In `config/bobbert.cfg`:
+In the mod list (Bobbert NH, Config) or in `config/bobbert.cfg`:
 
 | Option | Default | What it does |
 | --- | --- | --- |
@@ -51,9 +53,25 @@ In `config/bobbert.cfg`:
 | `cacheOnLeave` | `true` | Also saves the chunks around you when you leave or change dimension. |
 | `unloadDelaySecs` | `60` | How long chunks outside your render distance stay loaded. |
 | `deleteAfterDays` | `0` | Deletes saved areas that weren't updated for this many days. `0` keeps everything. |
+| `maxCacheMegabytes` | `0` | When the cache of a dimension is bigger than this, deletes the areas that weren't updated for the longest time. `0` is no limit. |
 | `viewDistanceOverwrite` | `0` | View distance of singleplayer worlds. The mod only works in singleplayer when this is set. |
 
 The saved chunks are in `.minecraft/.bobby`. You can delete that folder at any time while the game is closed.
+`/bobbert` tells you how many saved chunks are shown and how much is saved for this server.
+
+If you have a copy of the server's world, or a part of it, you can use it for places you have never visited: put it in
+`.minecraft/saves/bobby-fallback`. Chunks that aren't saved yet are then shown from there.
+
+## Memory
+
+A big render distance needs memory. This is what the whole game used on a server, with every chunk in range saved and
+10 GB set as the maximum:
+
+| Render distance | Memory used |
+| --- | --- |
+| 32 | 2.5 GB |
+| 64 | 3.8 GB |
+| 96 | 5.9 GB |
 
 ## Building
 

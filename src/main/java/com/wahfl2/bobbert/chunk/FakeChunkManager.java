@@ -2,7 +2,6 @@ package com.wahfl2.bobbert.chunk;
 
 import java.io.File;
 import java.io.IOException;
-import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -24,20 +23,27 @@ import com.wahfl2.bobbert.Bobbert;
 import com.wahfl2.bobbert.compat.LoadedMods;
 import com.wahfl2.bobbert.compat.angelica.ChunkStatus;
 import com.wahfl2.bobbert.compat.angelica.ChunkTrackerHolderWrapper;
-import it.unimi.dsi.fastutil.longs.*;
+import it.unimi.dsi.fastutil.longs.Long2LongMap;
+import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectMaps;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import net.minecraft.block.Block;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.entity.EntityPlayerSP;
+import net.minecraft.client.gui.GuiDownloadTerrain;
 import net.minecraft.client.multiplayer.ChunkProviderClient;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.multiplayer.WorldClient;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.server.integrated.IntegratedServer;
 import net.minecraft.tileentity.TileEntity;
+import net.minecraft.util.MathHelper;
 import net.minecraft.world.chunk.Chunk;
 import net.minecraft.world.storage.ISaveFormat;
 import net.minecraft.world.storage.ISaveHandler;
 
+import org.apache.commons.io.FileUtils;
 import org.apache.commons.lang3.tuple.ImmutablePair;
 import org.apache.commons.lang3.tuple.Pair;
 
@@ -49,7 +55,13 @@ public class FakeChunkManager {
 
     private static final String FALLBACK_LEVEL_NAME = "bobby-fallback";
     private static final Minecraft client = Minecraft.getMinecraft();
-    private static final int MAX_VIEW_DISTANCE = 32;
+    /** The highest distance at which servers send chunks. */
+    private static final int MAX_SERVER_DISTANCE = 32;
+    // The original mod has the hash of the world seed here, which 1.7.10 servers do not send
+    private static final String SEED_FOLDER = "123456";
+    /** After a teleport, the chunks of the old place may take up to an eighth of the memory. A chunk needs about 100 KB. */
+    private static final long MAX_WAITING_TO_UNLOAD = Runtime.getRuntime()
+        .maxMemory() / 8 / 100_000;
     private static final long REVIVE_NANOS = 500_000_000L;
 
     /** The manager of the current world, for the mesh builder threads. */
@@ -57,6 +69,7 @@ public class FakeChunkManager {
 
     private final WorldClient world;
     private final ChunkProviderClient clientChunkManager;
+    private final File cacheFolder;
     private final FakeChunkStorage storage;
     private final FakeChunkStorage fallbackStorage;
 
@@ -73,15 +86,22 @@ public class FakeChunkManager {
     // Unloaded chunks whose tile entities are about to be told so by the world, and when that happened
     private final Deque<Pair<Chunk, Long>> justUnloaded = new ArrayDeque<>();
     private final Map<Long, Arrival> arrivals = new ConcurrentHashMap<>();
-    private int centerX, centerZ, viewDistance;
+    private int centerX, centerZ;
+    // Below 0 while there is no known position, so that not even the chunk at 0, 0 counts as already in range
+    private int viewDistance = -1;
     private final Long2LongMap toBeUnloaded = new Long2LongOpenHashMap();
     // Contains chunks in order to be unloaded. We keep the chunk and time so we can cross-reference it with
     // [toBeUnloaded] to see if the entry has since been removed / the time reset. This way we do not need
     // to remove entries from the middle of the queue.
     private final Deque<Pair<Long, Long>> unloadQueue = new ArrayDeque<>();
 
+    // Reading is what takes the longest at large render distances
+    private static final int LOADING_THREADS = Math.max(
+        4,
+        Runtime.getRuntime()
+            .availableProcessors() / 2);
     private static final ExecutorService loadExecutor = Executors
-        .newFixedThreadPool(4, ChunkSaver.backgroundThreads("loading"));
+        .newFixedThreadPool(LOADING_THREADS, ChunkSaver.backgroundThreads("loading"));
     private final Long2ObjectMap<LoadingJob> loadingJobs = new Long2ObjectOpenHashMap<>();
     private final Queue<LoadingJob> finishedJobs = new ConcurrentLinkedQueue<>();
 
@@ -97,18 +117,16 @@ public class FakeChunkManager {
         this.world = world;
         this.clientChunkManager = clientChunkManager;
 
-        long seedHash = 123456; // ((BiomeAccessAccessor) world.getBiomeAccess()).getSeed();
-        Path storagePath = client.mcDataDir.toPath()
+        cacheFolder = client.mcDataDir.toPath()
             .resolve(".bobby")
             .resolve(getCurrentWorldOrServerName())
-            .resolve(seedHash + "")
-            .resolve("DIM" + world.provider.dimensionId);
-
-        storage = FakeChunkStorage.getFor(storagePath.toFile());
+            .toFile();
+        File dimensionFolder = new File(cacheFolder, SEED_FOLDER + "/DIM" + world.provider.dimensionId);
+        storage = FakeChunkStorage.getFor(dimensionFolder);
         saver = new ChunkSaver(storage);
-        if (BobbertConfig.deleteAfterDays > 0) {
-            int days = BobbertConfig.deleteAfterDays;
-            ChunkSaver.runInBackground(() -> storage.deleteOld(days));
+        int days = BobbertConfig.deleteAfterDays, maxMegabytes = BobbertConfig.maxCacheMegabytes;
+        if (days > 0 || maxMegabytes > 0) {
+            ChunkSaver.runInBackground(() -> RegionFiles.closeAll(() -> storage.deleteOld(days, maxMegabytes)));
         }
 
         FakeChunkStorage fallbackStorage = null;
@@ -136,12 +154,15 @@ public class FakeChunkManager {
                 manager.saveLoadedChunks();
             }
             manager.saver.finish();
+            // These would keep the next world waiting
+            manager.loadingJobs.values()
+                .forEach(job -> job.cancelled = true);
         }
     }
 
     private void saveLoadedChunks() {
-        for (int x = centerX - MAX_VIEW_DISTANCE; x <= centerX + MAX_VIEW_DISTANCE; x++) {
-            for (int z = centerZ - MAX_VIEW_DISTANCE; z <= centerZ + MAX_VIEW_DISTANCE; z++) {
+        for (int x = centerX - MAX_SERVER_DISTANCE; x <= centerX + MAX_SERVER_DISTANCE; x++) {
+            for (int z = centerZ - MAX_SERVER_DISTANCE; z <= centerZ + MAX_SERVER_DISTANCE; z++) {
                 long pos = ChunkPos.toLong(x, z);
                 Chunk chunk = (Chunk) clientChunkManager.chunkMapping.getValueByKey(pos);
                 // An arrival still waits for its tile entities, the cached version is the better one
@@ -315,7 +336,8 @@ public class FakeChunkManager {
 
     public void update(BooleanSupplier shouldKeepTicking) {
         EntityPlayerSP player = client.thePlayer;
-        if (player == null) {
+        // Until the server has sent the position, the player is somewhere else
+        if (player == null || viewDistance < 0 && client.currentScreen instanceof GuiDownloadTerrain) {
             return;
         }
 
@@ -326,8 +348,8 @@ public class FakeChunkManager {
         int oldCenterX = this.centerX;
         int oldCenterZ = this.centerZ;
         int oldViewDistance = this.viewDistance;
-        int newCenterX = player.chunkCoordX;
-        int newCenterZ = player.chunkCoordZ;
+        int newCenterX = MathHelper.floor_double(player.posX) >> 4;
+        int newCenterZ = MathHelper.floor_double(player.posZ) >> 4;
         int newViewDistance = client.gameSettings.renderDistanceChunks;
         if (oldCenterX != newCenterX || oldCenterZ != newCenterZ || oldViewDistance != newViewDistance) {
             // Firstly check which chunks can be unloaded / cancelled
@@ -338,6 +360,7 @@ public class FakeChunkManager {
                     if (xOutsideNew || zOutsideNew) {
                         cancelLoad(x, z);
                         long chunkPos = ChunkPos.toLong(x, z);
+                        if (!fakeChunks.containsKey(chunkPos)) continue;
                         toBeUnloaded.put(chunkPos, time);
                         unloadQueue.add(new ImmutablePair<>(chunkPos, time));
                     }
@@ -402,7 +425,7 @@ public class FakeChunkManager {
             long chunkPos = next.getLeft();
             long queuedTime = next.getRight();
 
-            if (queuedTime > unloadTime) {
+            if (queuedTime > unloadTime && toBeUnloaded.size() <= MAX_WAITING_TO_UNLOAD) {
                 // Unload is still being delayed, put the entry back into the queue
                 // and be done for this update.
                 unloadQueue.addFirst(next);
@@ -431,6 +454,10 @@ public class FakeChunkManager {
             }
         }
 
+        if (saver.isBehind()) {
+            saver.work(shouldKeepTicking);
+        }
+
         LoadingJob loadingJob;
         while ((loadingJob = finishedJobs.peek()) != null) {
             if (!loadingJob.cancelled && loadingJob.result != null) {
@@ -456,15 +483,14 @@ public class FakeChunkManager {
     }
 
     private @Nullable Pair<NBTTagCompound, FakeChunkStorage> loadTag(int x, int z) {
-        ChunkPos chunkPos = new ChunkPos(x, z);
         NBTTagCompound tag;
         try {
-            tag = storage.loadTag(chunkPos);
+            tag = storage.loadTag(x, z);
             if (tag != null) {
                 return new ImmutablePair<>(tag, storage);
             }
             if (fallbackStorage != null) {
-                tag = fallbackStorage.loadTag(chunkPos);
+                tag = fallbackStorage.loadTag(x, z);
                 if (tag != null) {
                     return new ImmutablePair<>(tag, fallbackStorage);
                 }
@@ -516,6 +542,32 @@ public class FakeChunkManager {
         return "unknown";
     }
 
+    public static @Nullable FakeChunkManager getCurrent() {
+        return current;
+    }
+
+    public int countShown() {
+        return fakeChunks.size();
+    }
+
+    public int countLoading() {
+        return loadingJobs.size();
+    }
+
+    public int countUnsaved() {
+        return saver.countUnsaved();
+    }
+
+    /** Where the chunks of this server or world are, of all dimensions. */
+    public File getCacheFolder() {
+        return cacheFolder;
+    }
+
+    /** In bytes. */
+    public long getCacheSize() {
+        return cacheFolder.exists() ? FileUtils.sizeOfDirectory(cacheFolder) : 0;
+    }
+
     public String getDebugString() {
         return "F: " + fakeChunks.size() + " L: " + loadingJobs.size() + " U: " + toBeUnloaded.size();
     }
@@ -541,7 +593,7 @@ public class FakeChunkManager {
                 Pair<NBTTagCompound, FakeChunkStorage> tag = loadTag(x, z);
                 if (tag != null) {
                     result = tag.getRight()
-                        .deserialize(new ChunkPos(x, z), tag.getLeft(), world);
+                        .deserialize(x, z, tag.getLeft(), world);
                 }
             } catch (Exception | LinkageError e) {
                 Bobbert.LOG.warn("Could not load cached chunk {}, {}", x, z, e);
