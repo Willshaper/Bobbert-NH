@@ -8,7 +8,9 @@
   "package": "com.wahfl2.bobbert.mixin",
   "client": [
     "AnvilChunkLoaderMixin",
+    "BlockMixin",
     "ChunkBulkPacketMixin",
+    "ChunkMixin",
     "ChunkProviderClientMixin",
     "EntityRendererMixin",
     "ExtendedBlockStorageMixin",
@@ -17,8 +19,15 @@
     "MinecraftMixin",
     "NetHandlerPlayClientMixin",
     "NetworkManagerMixin",
+    "TextureAtlasSpriteMixin",
     "WorldClientMixin",
+    "angelica.AngelicaBuildContextMixin",
+    "angelica.AngelicaChunkBuilderMixin",
+    "angelica.AngelicaMaterialMixin",
+    "angelica.AngelicaQuadTreeMixin",
     "angelica.AngelicaSectionManagerMixin",
+    "angelica.AngelicaShaderInterfaceMixin",
+    "angelica.AngelicaShaderLoaderMixin",
     "angelica.AngelicaWorldRendererMixin",
     "angelica.AngelicaMeshingTaskMixin"
   ]

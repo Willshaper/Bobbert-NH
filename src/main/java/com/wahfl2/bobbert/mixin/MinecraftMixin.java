@@ -16,6 +16,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import com.wahfl2.bobbert.chunk.ChunkSpreader;
 import com.wahfl2.bobbert.chunk.FakeChunkManager;
+import com.wahfl2.bobbert.chunk.ServerId;
 import com.wahfl2.bobbert.ext.IChunkProviderClient;
 
 @Mixin(Minecraft.class)
@@ -44,7 +45,15 @@ public class MinecraftMixin {
         if (world == null) {
             ChunkSpreader.clear();
             FakeChunkManager.closeCurrent();
+            ServerId.set(null);
         }
+    }
+
+    @Inject(
+        method = "loadWorld(Lnet/minecraft/client/multiplayer/WorldClient;Ljava/lang/String;)V",
+        at = @At("RETURN"))
+    private void bobbert$afterSwitch(WorldClient world, String message, CallbackInfo ci) {
+        FakeChunkManager.dropLast();
     }
 
     @Inject(method = "runGameLoop", at = @At(value = "CONSTANT", args = "stringValue=tick"))

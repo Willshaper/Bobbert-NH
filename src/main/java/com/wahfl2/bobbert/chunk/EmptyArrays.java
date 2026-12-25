@@ -51,7 +51,7 @@ public class EmptyArrays {
         return array == NO_LIGHT;
     }
 
-    private static boolean isEmpty(NibbleArray array) {
+    static boolean isEmpty(NibbleArray array) {
         return array != null && isEmpty(array.data);
     }
 

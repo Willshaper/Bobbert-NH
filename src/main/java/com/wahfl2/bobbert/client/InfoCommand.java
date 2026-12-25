@@ -40,7 +40,7 @@ public class InfoCommand extends CommandBase {
         sender.addChatMessage(
             new ChatComponentTranslation(
                 "bobbert.info.cache",
-                manager.getCacheSize() >> 20,
+                String.format("%.1f", manager.getCacheSize() / 1048576.0),
                 manager.getCacheFolder()
                     .getPath()));
     }

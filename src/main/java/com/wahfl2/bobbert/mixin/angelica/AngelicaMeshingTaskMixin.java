@@ -8,13 +8,18 @@ import net.minecraft.tileentity.TileEntity;
 
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import com.gtnewhorizons.angelica.rendering.celeritas.AngelicaChunkBuilderMeshingTask;
+import com.gtnewhorizons.angelica.rendering.celeritas.AngelicaChunkBuildContext;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
 import com.wahfl2.bobbert.BobbertConfig;
+import com.wahfl2.bobbert.chunk.DistantFoliage;
 import com.wahfl2.bobbert.chunk.FakeChunkManager;
+import com.wahfl2.bobbert.ext.BuildContextExt;
 
 @Mixin(value = AngelicaChunkBuilderMeshingTask.class, remap = false)
 public class AngelicaMeshingTaskMixin {
@@ -28,6 +33,7 @@ public class AngelicaMeshingTaskMixin {
             remap = true))
     private boolean bobbert$drawSafely(RenderBlocks renderer, Block block, int x, int y, int z,
         Operation<Boolean> original, @Local(argsOnly = true) Tessellator tessellator) {
+        if (DistantFoliage.skipsPlant(renderer.blockAccess, block, x, y, z)) return false;
         try {
             return original.call(renderer, block, x, y, z);
         } catch (Exception | LinkageError e) {
@@ -52,5 +58,11 @@ public class AngelicaMeshingTaskMixin {
             return false;
         }
         return original.call(dispatcher, tile);
+    }
+
+    @Inject(method = "encodeTessellated", at = @At("HEAD"))
+    private static void bobbert$setBlock(CallbackInfo ci, @Local(argsOnly = true) Block block,
+        @Local(argsOnly = true) AngelicaChunkBuildContext context) {
+        ((BuildContextExt) context).bobbert$setBlock(block);
     }
 }

@@ -4,14 +4,17 @@ import java.io.File;
 import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.Deque;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Objects;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -57,20 +60,24 @@ public class FakeChunkManager {
     private static final Minecraft client = Minecraft.getMinecraft();
     /** The highest distance at which servers send chunks. */
     private static final int MAX_SERVER_DISTANCE = 32;
-    // The original mod has the hash of the world seed here, which 1.7.10 servers do not send
-    private static final String SEED_FOLDER = "123456";
     /** After a teleport, the chunks of the old place may take up to an eighth of the memory. A chunk needs about 100 KB. */
     private static final long MAX_WAITING_TO_UNLOAD = Runtime.getRuntime()
         .maxMemory() / 8 / 100_000;
+    /** So that walking back and forth does not change the same chunks again and again. */
+    private static final int SIMPLIFY_MARGIN = 4;
     private static final long REVIVE_NANOS = 500_000_000L;
 
     /** The manager of the current world, for the mesh builder threads. */
     private static volatile @Nullable FakeChunkManager current;
+    /** The one before that, until the game has left its world. */
+    private static @Nullable FakeChunkManager last;
+    /** {@link #everFake} of the last world, as the mesh builder threads may still be busy with it. */
+    private static volatile Set<Long> lastFake = Collections.emptySet();
 
     private final WorldClient world;
     private final ChunkProviderClient clientChunkManager;
     private final File cacheFolder;
-    private final FakeChunkStorage storage;
+    private volatile FakeChunkStorage storage;
     private final FakeChunkStorage fallbackStorage;
 
     private final Long2ObjectMap<Chunk> fakeChunks = Long2ObjectMaps.synchronize(new Long2ObjectOpenHashMap<>());
@@ -82,13 +89,16 @@ public class FakeChunkManager {
     private final Set<Long> fromDisk = ConcurrentHashMap.newKeySet();
     // The real chunk that is being unloaded
     private @Nullable Chunk unloading;
-    private final ChunkSaver saver;
+    private ChunkSaver saver;
+    private @Nullable UUID serverId;
     // Unloaded chunks whose tile entities are about to be told so by the world, and when that happened
     private final Deque<Pair<Chunk, Long>> justUnloaded = new ArrayDeque<>();
     private final Map<Long, Arrival> arrivals = new ConcurrentHashMap<>();
     private int centerX, centerZ;
     // Below 0 while there is no known position, so that not even the chunk at 0, 0 counts as already in range
     private int viewDistance = -1;
+    /** The option as it was when the chunks were last checked. */
+    private int simpleUndergroundDistance;
     private final Long2LongMap toBeUnloaded = new Long2LongOpenHashMap();
     // Contains chunks in order to be unloaded. We keep the chunk and time so we can cross-reference it with
     // [toBeUnloaded] to see if the entry has since been removed / the time reset. This way we do not need
@@ -104,6 +114,8 @@ public class FakeChunkManager {
         .newFixedThreadPool(LOADING_THREADS, ChunkSaver.backgroundThreads("loading"));
     private final Long2ObjectMap<LoadingJob> loadingJobs = new Long2ObjectOpenHashMap<>();
     private final Queue<LoadingJob> finishedJobs = new ConcurrentLinkedQueue<>();
+    // Chunks that are far away now, with the sections that nobody can see any more
+    private final Queue<Pair<Chunk, Integer>> toSimplify = new ConcurrentLinkedQueue<>();
 
     public static @Nullable FakeChunkManager create(WorldClient world, ChunkProviderClient provider) {
         boolean active = BobbertConfig.enabled
@@ -121,13 +133,7 @@ public class FakeChunkManager {
             .resolve(".bobby")
             .resolve(getCurrentWorldOrServerName())
             .toFile();
-        File dimensionFolder = new File(cacheFolder, SEED_FOLDER + "/DIM" + world.provider.dimensionId);
-        storage = FakeChunkStorage.getFor(dimensionFolder);
-        saver = new ChunkSaver(storage);
-        int days = BobbertConfig.deleteAfterDays, maxMegabytes = BobbertConfig.maxCacheMegabytes;
-        if (days > 0 || maxMegabytes > 0) {
-            ChunkSaver.runInBackground(() -> RegionFiles.closeAll(() -> storage.deleteOld(days, maxMegabytes)));
-        }
+        openStorage(getServerId());
 
         FakeChunkStorage fallbackStorage = null;
         ISaveFormat levelStorage = client.getSaveLoader();
@@ -139,6 +145,43 @@ public class FakeChunkManager {
             fallbackStorage = FakeChunkStorage.getFor(worldDirectory);
         }
         this.fallbackStorage = fallbackStorage;
+    }
+
+    private static @Nullable UUID getServerId() {
+        return client.getIntegratedServer() == null ? ServerId.get() : null;
+    }
+
+    private void openStorage(@Nullable UUID id) {
+        serverId = id;
+        String folder = ServerId.getFolder(cacheFolder, id) + "/DIM" + world.provider.dimensionId;
+        FakeChunkStorage opened = FakeChunkStorage.getFor(new File(cacheFolder, folder));
+        storage = opened;
+        saver = new ChunkSaver(opened);
+        int days = BobbertConfig.deleteAfterDays, maxMegabytes = BobbertConfig.maxCacheMegabytes;
+        if (days > 0 || maxMegabytes > 0) {
+            ChunkSaver.runInBackground(() -> RegionFiles.closeAll(() -> opened.deleteOld(cacheFolder, days, maxMegabytes)));
+        }
+    }
+
+    /** The server tells its id just after joining, when chunks of another one may be shown already. */
+    private void checkServerId() {
+        UUID id = getServerId();
+        if (Objects.equals(id, serverId)) return;
+        File oldFolder = new File(cacheFolder, ServerId.getFolder(cacheFolder, serverId));
+        if (oldFolder.equals(new File(cacheFolder, ServerId.getFolder(cacheFolder, id)))) {
+            serverId = id;
+            return;
+        }
+        saver.finish();
+        loadingJobs.values()
+            .forEach(job -> job.cancelled = true);
+        loadingJobs.clear();
+        for (long pos : new ArrayList<>(fromDisk)) {
+            unload(ChunkPos.getPackedX(pos), ChunkPos.getPackedZ(pos));
+        }
+        openStorage(id);
+        // Everything in range is new
+        viewDistance = -1;
     }
 
     public Chunk getChunk(int x, int z) {
@@ -157,7 +200,25 @@ public class FakeChunkManager {
             // These would keep the next world waiting
             manager.loadingJobs.values()
                 .forEach(job -> job.cancelled = true);
+            last = manager;
+            lastFake = manager.everFake;
         }
+    }
+
+    /** The renderer holds on to the last world until the next one, which would keep all of its chunks in memory. */
+    public static void dropLast() {
+        FakeChunkManager manager = last;
+        if (manager == null) return;
+        last = null;
+        ArrivingChunk.forget();
+        DistantFoliage.stop();
+        manager.fakeChunks.clear();
+        manager.fromDisk.clear();
+        manager.arrivals.clear();
+        manager.justUnloaded.clear();
+        manager.loadingJobs.clear();
+        manager.finishedJobs.clear();
+        manager.toSimplify.clear();
     }
 
     private void saveLoadedChunks() {
@@ -210,10 +271,13 @@ public class FakeChunkManager {
     /** Whether the block or a direct neighbour is, or recently was, in a fake chunk. */
     public static boolean wasFakeNear(int x, int z) {
         FakeChunkManager manager = current;
-        if (manager == null) return false;
+        return manager != null && isNear(manager.everFake, x, z) || isNear(lastFake, x, z);
+    }
+
+    private static boolean isNear(Set<Long> chunks, int x, int z) {
         for (int cx = (x - 1) >> 4; cx <= (x + 1) >> 4; cx++) {
             for (int cz = (z - 1) >> 4; cz <= (z + 1) >> 4; cz++) {
-                if (manager.everFake.contains(ChunkPos.toLong(cx, cz))) return true;
+                if (chunks.contains(ChunkPos.toLong(cx, cz))) return true;
             }
         }
         return false;
@@ -294,6 +358,14 @@ public class FakeChunkManager {
         world.markBlockRangeForRenderUpdate(x * 16, 0, z * 16, x * 16 + 15, 256, z * 16 + 15);
     }
 
+    private void redrawSections(int x, int z, int sections) {
+        for (int i = 0; i < 16; i++) {
+            if ((sections >> i & 1) != 0) {
+                world.markBlockRangeForRenderUpdate(x, i << 4, z, x + 15, (i << 4) + 15, z + 15);
+            }
+        }
+    }
+
     private void finishArrivals() {
         for (Map.Entry<Long, Arrival> entry : arrivals.entrySet()) {
             int x = ChunkPos.getPackedX(entry.getKey()), z = ChunkPos.getPackedZ(entry.getKey());
@@ -341,7 +413,9 @@ public class FakeChunkManager {
             return;
         }
 
+        checkServerId();
         finishArrivals();
+        simplifyFar();
 
         long time = System.nanoTime() / 1000000L;
 
@@ -351,7 +425,10 @@ public class FakeChunkManager {
         int newCenterX = MathHelper.floor_double(player.posX) >> 4;
         int newCenterZ = MathHelper.floor_double(player.posZ) >> 4;
         int newViewDistance = client.gameSettings.renderDistanceChunks;
-        if (oldCenterX != newCenterX || oldCenterZ != newCenterZ || oldViewDistance != newViewDistance) {
+        if (oldCenterX != newCenterX || oldCenterZ != newCenterZ
+            || oldViewDistance != newViewDistance
+            || simpleUndergroundDistance != BobbertConfig.simpleUndergroundDistance
+            || DistantFoliage.isChanged()) {
             // Firstly check which chunks can be unloaded / cancelled
             for (int x = oldCenterX - oldViewDistance; x <= oldCenterX + oldViewDistance; x++) {
                 boolean xOutsideNew = x < newCenterX - newViewDistance || x > newCenterX + newViewDistance;
@@ -395,12 +472,18 @@ public class FakeChunkManager {
                         }
 
                         // All good, load it
-                        LoadingJob loadingJob = new LoadingJob(x, z);
+                        LoadingJob loadingJob = new LoadingJob(
+                            x,
+                            z,
+                            isBeyond(BobbertConfig.simpleUndergroundDistance, x - newCenterX, z - newCenterZ));
                         loadingJobs.put(chunkPos, loadingJob);
                         newJobs.add(loadingJob);
                     }
                 }
             }
+
+            updateUnderground(newCenterX, newCenterZ, newJobs);
+            DistantFoliage.update(newCenterX, newCenterZ, viewDistance >= 0);
 
             // Nearest first
             newJobs.sort(Comparator.comparingInt(job -> {
@@ -482,6 +565,64 @@ public class FakeChunkManager {
         saver.work(shouldKeepTicking);
     }
 
+    /** Whether a chunk this far away has a simple underground. */
+    private static boolean isBeyond(int distance, int dx, int dz) {
+        return BobbertConfig.simpleUndergroundDistance > 0 && Math.max(Math.abs(dx), Math.abs(dz)) > distance;
+    }
+
+    private void updateUnderground(int newCenterX, int newCenterZ, List<LoadingJob> newJobs) {
+        int near = BobbertConfig.simpleUndergroundDistance, far = near + SIMPLIFY_MARGIN;
+        boolean changed = near != simpleUndergroundDistance;
+        simpleUndergroundDistance = near;
+        if (near <= 0) {
+            if (!changed) return;
+            near = far = viewDistance;
+        }
+        // What comes closer has to be complete
+        for (int x = newCenterX - near; x <= newCenterX + near; x++) {
+            for (int z = newCenterZ - near; z <= newCenterZ + near; z++) {
+                LoadingJob job = loadingJobs.get(ChunkPos.toLong(x, z));
+                if (job != null) {
+                    if (!job.simpleUnderground) continue;
+                    job.cancelled = true;
+                } else {
+                    Chunk chunk = getChunk(x, z);
+                    if (chunk == null || Underground.getHidden(chunk) == 0) continue;
+                }
+                LoadingJob complete = new LoadingJob(x, z, false);
+                loadingJobs.put(ChunkPos.toLong(x, z), complete);
+                newJobs.add(complete);
+            }
+        }
+        if (viewDistance < 0) return;
+        int reach = changed ? viewDistance : far;
+        for (int x = centerX - reach; x <= centerX + reach; x++) {
+            for (int z = centerZ - reach; z <= centerZ + reach; z++) {
+                if (!isBeyond(far, x - newCenterX, z - newCenterZ)) continue;
+                Chunk chunk = getChunk(x, z);
+                // Has to be saved as it was
+                if (chunk == null || saver.getUnsaved(ChunkPos.toLong(x, z)) != null) continue;
+                loadExecutor.execute(() -> {
+                    int hidden = Underground.findHidden(chunk);
+                    if (hidden != 0) toSimplify.add(new ImmutablePair<>(chunk, hidden));
+                });
+            }
+        }
+    }
+
+    /** The mesh stays as it is: it shows more than is left, but nobody can see that. */
+    private void simplifyFar() {
+        Pair<Chunk, Integer> entry;
+        while ((entry = toSimplify.poll()) != null) {
+            Chunk chunk = entry.getLeft();
+            int x = chunk.xPosition, z = chunk.zPosition;
+            if (getChunk(x, z) == chunk
+                && isBeyond(BobbertConfig.simpleUndergroundDistance, x - centerX, z - centerZ)) {
+                Underground.hide(chunk, entry.getRight());
+            }
+        }
+    }
+
     private @Nullable Pair<NBTTagCompound, FakeChunkStorage> loadTag(int x, int z) {
         NBTTagCompound tag;
         try {
@@ -502,8 +643,13 @@ public class FakeChunkManager {
     }
 
     private void load(Chunk chunk) {
+        Chunk simple = getChunk(chunk.xPosition, chunk.zPosition);
         fromDisk.add(ChunkPos.toLong(chunk.xPosition, chunk.zPosition));
         show(chunk);
+        if (simple != null) {
+            redrawSections(chunk.xPosition << 4, chunk.zPosition << 4, Underground.getHidden(simple));
+            return;
+        }
         // Angelica draws a chunk once its neighbours are there, so usually nothing next to this one is drawn yet
         if (!LoadedMods.ANGELICA || ChunkTrackerHolderWrapper.drawsWithoutNeighbours()) {
             redraw(chunk.xPosition, chunk.zPosition);
@@ -565,7 +711,13 @@ public class FakeChunkManager {
 
     /** In bytes. */
     public long getCacheSize() {
-        return cacheFolder.exists() ? FileUtils.sizeOfDirectory(cacheFolder) : 0;
+        if (!cacheFolder.exists()) return 0;
+        long size = 0;
+        // FileUtils.sizeOfDirectory finds nothing in a folder that was only just created
+        for (File file : FileUtils.listFiles(cacheFolder, null, true)) {
+            size += file.length();
+        }
+        return size;
     }
 
     public String getDebugString() {
@@ -576,12 +728,14 @@ public class FakeChunkManager {
 
         private final int x;
         private final int z;
+        private final boolean simpleUnderground;
         private volatile boolean cancelled;
         private volatile @Nullable PendingChunk result;
 
-        public LoadingJob(int x, int z) {
+        public LoadingJob(int x, int z, boolean simpleUnderground) {
             this.x = x;
             this.z = z;
+            this.simpleUnderground = simpleUnderground;
         }
 
         @Override
@@ -593,7 +747,7 @@ public class FakeChunkManager {
                 Pair<NBTTagCompound, FakeChunkStorage> tag = loadTag(x, z);
                 if (tag != null) {
                     result = tag.getRight()
-                        .deserialize(x, z, tag.getLeft(), world);
+                        .deserialize(x, z, tag.getLeft(), world, simpleUnderground);
                 }
             } catch (Exception | LinkageError e) {
                 Bobbert.LOG.warn("Could not load cached chunk {}, {}", x, z, e);

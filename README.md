@@ -21,6 +21,7 @@ installed the mod. The slider goes up to 64 chunks; `maxRenderDistance` raises t
 - Blocks no longer flicker when a real chunk replaces a saved one.
 - Render distances above 32 chunks, up to 96.
 - Loading and saving chunks no longer causes long frames.
+- Angelica builds terrain in about a third less time, so chunks appear sooner.
 - Saved chunks take less memory, which matters most at large render distances.
 - The chunks around you are saved when you leave, and old ones can be deleted by age or total size.
 - Chunks that the server sends together are unpacked over several frames, which removes most stutters while flying.
@@ -53,10 +54,17 @@ In the mod list (Bobbert NH, Config) or in `config/bobbert.cfg`:
 | `cacheOnLeave` | `true` | Also saves the chunks around you when you leave or change dimension. |
 | `unloadDelaySecs` | `60` | How long chunks outside your render distance stay loaded. |
 | `deleteAfterDays` | `0` | Deletes saved areas that weren't updated for this many days. `0` keeps everything. |
-| `maxCacheMegabytes` | `0` | When the cache of a dimension is bigger than this, deletes the areas that weren't updated for the longest time. `0` is no limit. |
+| `maxCacheMegabytes` | `0` | When everything saved for a server, in all its dimensions, is bigger than this, deletes the areas that weren't updated for the longest time. `0` is no limit. |
+| `simpleUndergroundDistance` | `0` | Shows the deep underground of saved chunks farther away than this as plain stone, which saves memory. `16` is a good value to try. `0` is off. |
+| `betterFoliageDistance` | `0` | Better Foliage only changes blocks up to this many chunks away, which saves a lot of work for the graphics card. `16` is a good value to try. `0` is no limit. Does nothing without Better Foliage. |
+| `simplePlantsDistance` | `0` | Leaves out grass, flowers and the leaves inside of trees that are farther away than this. Meadows look a bit less green from far away. `0` is off. |
+| `fadeFoliage` | `true` | Plants and what Better Foliage adds fade out over the last four chunks before the two distances above, instead of popping in. Looks best with `steadyDistance` on. |
+| `steadyDistance` | `0` | Shows the average of several frames for terrain farther away than this, which removes the patterns and the flickering of blocks smaller than a pixel. `8` is a good value to try. `0` is off. Does nothing while a shader pack is on. |
+| `terrainSpeed` | `1` | How many times as many pieces of terrain Angelica prepares per frame. If your game runs at about 60 fps, `2` to `4` makes distant terrain appear two to four times sooner. Above 120 fps it hardly helps, and frames take longer while terrain appears. |
 | `viewDistanceOverwrite` | `0` | View distance of singleplayer worlds. The mod only works in singleplayer when this is set. |
 
 The saved chunks are in `.minecraft/.bobby`. You can delete that folder at any time while the game is closed.
+Servers that share one address, as in a network, each get their own folder in there if they have ServerUtilities.
 `/bobbert` tells you how many saved chunks are shown and how much is saved for this server.
 
 If you have a copy of the server's world, or a part of it, you can use it for places you have never visited: put it in
@@ -72,6 +80,20 @@ A big render distance needs memory. This is what the whole game used on a server
 | 32 | 2.5 GB |
 | 64 | 3.8 GB |
 | 96 | 5.9 GB |
+
+With `simpleUndergroundDistance` at `16`, the same test used 3.0 GB at 64 chunks and 3.8 GB at 96.
+
+## Graphics card
+
+How long the graphics card worked on a frame, looking over a forest from above, with both options at `16`:
+
+| Render distance | Both off | `betterFoliageDistance` | Both on |
+| --- | --- | --- | --- |
+| 64 | 2.9 ms | 1.8 ms | 1.6 ms |
+| 96 | 5.7 ms | 3.5 ms | 3.0 ms |
+
+Measured on an RTX 4070 in a 1440x810 window with Better Foliage 2.1.0, without shaders. Less graphics memory is used
+too: at 96 chunks, terrain took 2.3 GB with both off and 1.4 GB with both on.
 
 ## Building
 

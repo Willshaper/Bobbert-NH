@@ -4,7 +4,13 @@ bobbert.general.unloaddelaysecs=Unload delay (seconds)
 bobbert.general.spreadarrivingchunks=Unpack arriving chunks over several frames
 bobbert.general.cacheonleave=Save nearby chunks when leaving
 bobbert.general.deleteafterdays=Delete saved areas after (days)
-bobbert.general.maxcachemegabytes=Biggest cache per dimension (MB)
+bobbert.general.maxcachemegabytes=Biggest cache per server (MB)
+bobbert.general.simpleundergrounddistance=Plain stone underground beyond (chunks)
+bobbert.general.simpleplantsdistance=Simple plants beyond (chunks)
+bobbert.general.betterfoliagedistance=Better Foliage distance (chunks)
+bobbert.general.steadydistance=Average distant terrain over time beyond (chunks)
+bobbert.general.fadefoliage=Fade out plants and Better Foliage
+bobbert.general.terrainspeed=Terrain building speed
 bobbert.general.maxrenderdistance=Highest render distance (chunks)
 bobbert.general.viewdistanceoverwrite=Singleplayer view distance (chunks)
 

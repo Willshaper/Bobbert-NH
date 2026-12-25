@@ -20,6 +20,9 @@ public class LateMixins implements ILateMixinLoader {
     public List<String> getMixins(Set<String> loadedMods) {
         List<String> mixins = new ArrayList<>();
         if (loadedMods.contains("wayfarmap")) mixins.add("WayfarersMapMixin");
+        if (loadedMods.contains("serverutilities")) mixins.add("ServerUtilitiesMixin");
+        if (loadedMods.contains("hydroenergy")) mixins.add("HydroEnergyMixin");
+        if (loadedMods.contains("BetterFoliage")) mixins.add("BetterFoliageMixin");
         return mixins;
     }
 }
