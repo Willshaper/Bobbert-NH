@@ -31,24 +31,24 @@ public class BobbertConfig {
     @Config.RangeInt(min = 0)
     public static int maxCacheMegabytes = 0;
 
-    @Config.Comment("Shows the deep underground of saved chunks that are farther away than this as plain stone, which saves memory.\nIn chunks. 16 is a good value to try, or your server's view distance if that is higher.\n\nDisabled when at 0.")
+    @Config.Comment("Shows the deep underground of saved chunks that are farther away than this as plain stone, which saves memory.\nIn chunks.\n\nDisabled when at 0.")
     @Config.RangeInt(min = 0, max = 96)
-    public static int simpleUndergroundDistance = 0;
+    public static int simpleUndergroundDistance = 8;
 
     @Config.Comment("Leaves out grass, flowers and the leaves inside of trees that are farther away than this.\nThe graphics card has less to draw that way. In chunks.\n\nDisabled when at 0.")
     @Config.RangeInt(min = 0, max = 96)
-    public static int simplePlantsDistance = 0;
+    public static int simplePlantsDistance = 16;
 
     @Config.Comment("Better Foliage does not change blocks that are farther away than this.\nThe graphics card has less to draw that way. Does nothing without Better Foliage. In chunks.\n\nDisabled when at 0.")
     @Config.RangeInt(min = 0, max = 96)
-    public static int betterFoliageDistance = 0;
+    public static int betterFoliageDistance = 16;
 
     @Config.Comment("Lets plants and what Better Foliage adds fade out over the last four chunks before the two distances above, instead of popping in.\nLooks best together with steadyDistance. Needs Angelica. Not with shader packs.")
     public static boolean fadeFoliage = true;
 
-    @Config.Comment("Shows the average of several frames for terrain that is farther away than this, which removes the patterns and the flickering of blocks that are smaller than a pixel.\n8 is a good value to try. Needs Angelica. Not with shader packs. In chunks.\n\nDisabled when at 0.")
+    @Config.Comment("Shows the average of several frames for terrain that is farther away than this, which removes the patterns and the flickering of blocks that are smaller than a pixel.\nNeeds Angelica. Not with shader packs. In chunks.\n\nDisabled when at 0.")
     @Config.RangeInt(min = 0, max = 96)
-    public static int steadyDistance = 0;
+    public static int steadyDistance = 8;
 
     @Config.Comment("How many times as many pieces of terrain Angelica prepares per frame.\nAt about 60 fps, 2 to 4 makes distant terrain appear two to four times sooner. Above 120 fps it hardly helps, and frames take longer while terrain appears.\nUsed the next time that you join a world.")
     @Config.RangeInt(min = 1, max = 8)

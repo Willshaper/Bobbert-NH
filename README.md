@@ -55,11 +55,11 @@ In the mod list (Bobbert NH, Config) or in `config/bobbert.cfg`:
 | `unloadDelaySecs` | `60` | How long chunks outside your render distance stay loaded. |
 | `deleteAfterDays` | `0` | Deletes saved areas that weren't updated for this many days. `0` keeps everything. |
 | `maxCacheMegabytes` | `0` | When everything saved for a server, in all its dimensions, is bigger than this, deletes the areas that weren't updated for the longest time. `0` is no limit. |
-| `simpleUndergroundDistance` | `0` | Shows the deep underground of saved chunks farther away than this as plain stone, which saves memory. `16` is a good value to try. `0` is off. |
-| `betterFoliageDistance` | `0` | Better Foliage only changes blocks up to this many chunks away, which saves a lot of work for the graphics card. `16` is a good value to try. `0` is no limit. Does nothing without Better Foliage. |
-| `simplePlantsDistance` | `0` | Leaves out grass, flowers and the leaves inside of trees that are farther away than this. Meadows look a bit less green from far away. `0` is off. |
+| `simpleUndergroundDistance` | `8` | Shows the deep underground of saved chunks farther away than this as plain stone, which saves memory. `0` is off. |
+| `betterFoliageDistance` | `16` | Better Foliage only changes blocks up to this many chunks away, which saves a lot of work for the graphics card. `0` is no limit. Does nothing without Better Foliage. |
+| `simplePlantsDistance` | `16` | Leaves out grass, flowers and the leaves inside of trees that are farther away than this. Meadows look a bit less green from far away. `0` is off. |
 | `fadeFoliage` | `true` | Plants and what Better Foliage adds fade out over the last four chunks before the two distances above, instead of popping in. Looks best with `steadyDistance` on. |
-| `steadyDistance` | `0` | Shows the average of several frames for terrain farther away than this, which removes the patterns and the flickering of blocks smaller than a pixel. `8` is a good value to try. `0` is off. Does nothing while a shader pack is on. |
+| `steadyDistance` | `8` | Shows the average of several frames for terrain farther away than this, which removes the patterns and the flickering of blocks smaller than a pixel. `0` is off. Does nothing while a shader pack is on. |
 | `terrainSpeed` | `1` | How many times as many pieces of terrain Angelica prepares per frame. If your game runs at about 60 fps, `2` to `4` makes distant terrain appear two to four times sooner. Above 120 fps it hardly helps, and frames take longer while terrain appears. |
 | `viewDistanceOverwrite` | `0` | View distance of singleplayer worlds. The mod only works in singleplayer when this is set. |
 
@@ -73,7 +73,7 @@ If you have a copy of the server's world, or a part of it, you can use it for pl
 ## Memory
 
 A big render distance needs memory. This is what the whole game used on a server, with every chunk in range saved and
-10 GB set as the maximum:
+10 GB set as the maximum, and `simpleUndergroundDistance` off:
 
 | Render distance | Memory used |
 | --- | --- |
