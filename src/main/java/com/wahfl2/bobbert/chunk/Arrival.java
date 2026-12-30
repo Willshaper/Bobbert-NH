@@ -24,7 +24,6 @@ import com.wahfl2.bobbert.compat.angelica.ChunkTrackerHolderWrapper;
 class Arrival {
 
     private static final long QUIET_NANOS = 250_000_000L;
-    private static final long MAX_NANOS = 6_000_000_000L;
 
     final Chunk fake;
     private final long start = System.nanoTime();
@@ -72,7 +71,8 @@ class Arrival {
             FakeChunkManager.runInBackground(() -> compare(real));
         }
         long now = System.nanoTime();
-        return now - start > MAX_NANOS || compared && now - lastChange > QUIET_NANOS && hasAllTileEntities(real);
+        return now - start > FakeChunkManager.MAX_DATA_NANOS
+            || compared && now - lastChange > QUIET_NANOS && hasAllTileEntities(real);
     }
 
     void redraw(WorldClient world) {

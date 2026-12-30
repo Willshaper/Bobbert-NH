@@ -24,6 +24,8 @@
     "angelica.AngelicaBuildContextMixin",
     "angelica.AngelicaChunkBuilderMixin",
     "angelica.AngelicaMaterialMixin",
+    "angelica.AngelicaChunkRendererMixin",
+    "angelica.AngelicaPackProgramsMixin",
     "angelica.AngelicaQuadTreeMixin",
     "angelica.AngelicaSectionManagerMixin",
     "angelica.AngelicaShaderInterfaceMixin",

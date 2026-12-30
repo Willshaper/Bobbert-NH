@@ -18,6 +18,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.wahfl2.bobbert.Bobbert;
 import com.wahfl2.bobbert.BobbertConfig;
 import com.wahfl2.bobbert.chunk.FakeChunkManager;
+import com.wahfl2.bobbert.chunk.ParticleGenerators;
 
 @Mixin(value = CeleritasWorldRenderer.class, remap = false)
 public class AngelicaWorldRendererMixin {
@@ -39,7 +40,8 @@ public class AngelicaWorldRendererMixin {
             return;
         }
         // The mesh of a chunk that was real until now still lists its models
-        if (BobbertConfig.noBlockEntities || bobbert$broken.contains(tile.getClass())) return;
+        if (BobbertConfig.noBlockEntities && !ParticleGenerators.isRunning(tile)
+            || bobbert$broken.contains(tile.getClass())) return;
         int depth = GL11.glGetInteger(GL11.GL_MODELVIEW_STACK_DEPTH);
         try {
             original.call(dispatcher, tile, partialTicks);

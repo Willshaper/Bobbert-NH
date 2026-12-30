@@ -19,6 +19,7 @@ import com.llamalad7.mixinextras.sugar.Local;
 import com.wahfl2.bobbert.BobbertConfig;
 import com.wahfl2.bobbert.chunk.DistantFoliage;
 import com.wahfl2.bobbert.chunk.FakeChunkManager;
+import com.wahfl2.bobbert.chunk.ParticleGenerators;
 import com.wahfl2.bobbert.ext.BuildContextExt;
 
 @Mixin(value = AngelicaChunkBuilderMeshingTask.class, remap = false)
@@ -54,7 +55,8 @@ public class AngelicaMeshingTaskMixin {
             remap = true))
     private boolean bobbert$hideCachedBlockEntities(TileEntityRendererDispatcher dispatcher, TileEntity tile,
         Operation<Boolean> original) {
-        if (BobbertConfig.noBlockEntities && FakeChunkManager.isFromDisk(tile.xCoord >> 4, tile.zCoord >> 4)) {
+        if (BobbertConfig.noBlockEntities && !ParticleGenerators.isGenerator(tile)
+            && FakeChunkManager.isFromDisk(tile.xCoord >> 4, tile.zCoord >> 4)) {
             return false;
         }
         return original.call(dispatcher, tile);

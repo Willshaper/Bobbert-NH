@@ -19,6 +19,7 @@ public class WorldClientMixin {
     @Inject(method = "tick", at = @At("HEAD"))
     private void bobbert$afterTileEntities(CallbackInfo ci) {
         FakeChunkManager.reviveTileEntities();
+        FakeChunkManager.tickParticleGenerators();
     }
 
     /** The game goes through all chunks in this distance every tick. The cached ones have no use for that. */

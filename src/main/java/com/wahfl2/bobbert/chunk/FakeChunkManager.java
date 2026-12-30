@@ -66,6 +66,8 @@ public class FakeChunkManager {
     /** So that walking back and forth does not change the same chunks again and again. */
     private static final int SIMPLIFY_MARGIN = 4;
     private static final long REVIVE_NANOS = 500_000_000L;
+    /** Some tile entities never get data. After this long, a chunk is as complete as it will ever be. */
+    static final long MAX_DATA_NANOS = 6_000_000_000L;
 
     /** The manager of the current world, for the mesh builder threads. */
     private static volatile @Nullable FakeChunkManager current;
@@ -94,6 +96,8 @@ public class FakeChunkManager {
     // Unloaded chunks whose tile entities are about to be told so by the world, and when that happened
     private final Deque<Pair<Chunk, Long>> justUnloaded = new ArrayDeque<>();
     private final Map<Long, Arrival> arrivals = new ConcurrentHashMap<>();
+    /** When the real chunks came in. */
+    private final Long2LongMap realSince = new Long2LongOpenHashMap();
     private int centerX, centerZ;
     // Below 0 while there is no known position, so that not even the chunk at 0, 0 counts as already in range
     private int viewDistance = -1;
@@ -219,6 +223,7 @@ public class FakeChunkManager {
         manager.loadingJobs.clear();
         manager.finishedJobs.clear();
         manager.toSimplify.clear();
+        ParticleGenerators.clear();
     }
 
     private void saveLoadedChunks() {
@@ -300,6 +305,7 @@ public class FakeChunkManager {
         // The renderer keeps its sections, they are rebuilt once the real blocks are in.
         cancelLoad(x, z);
         long pos = ChunkPos.toLong(x, z);
+        realSince.put(pos, System.nanoTime());
         fromDisk.remove(pos);
         boolean near = Math.abs(x - centerX) <= 1 && Math.abs(z - centerZ) <= 1;
         Chunk fake = fakeChunks.remove(pos);
@@ -316,15 +322,19 @@ public class FakeChunkManager {
         Chunk chunk = unloading;
         unloading = null;
         if (chunk != null) {
+            boolean complete = !isWaitingForData(chunk);
+            realSince.remove(ChunkPos.toLong(x, z));
             Arrival arrival = arrivals.remove(ChunkPos.toLong(x, z));
             if (arrival != null && !arrival.hasAllTileEntities(chunk)) {
                 // Gone again before its tile entities were in, the old version is the better one
                 chunk = arrival.fake;
-            } else if (!isWaitingForData(chunk)) {
+            } else if (complete) {
                 saver.add(chunk);
             }
             if (Math.abs(x - centerX) <= viewDistance && Math.abs(z - centerZ) <= viewDistance) {
                 showUnloaded(chunk);
+                // Its redraw was still being held back, so its mesh is the one of the old version
+                if (arrival != null && chunk != arrival.fake) arrival.redraw(world);
             }
         } else if (getChunk(x, z) != null) {
             // There was no real chunk, so this unload went to our fake one, which is still here.
@@ -332,8 +342,9 @@ public class FakeChunkManager {
         }
     }
 
-    private static boolean isWaitingForData(Chunk chunk) {
-        if (LoadedMods.ANGELICA) {
+    private boolean isWaitingForData(Chunk chunk) {
+        long since = realSince.get(ChunkPos.toLong(chunk.xPosition, chunk.zPosition));
+        if (LoadedMods.ANGELICA && System.nanoTime() - since < MAX_DATA_NANOS) {
             for (Object tile : chunk.chunkTileEntityMap.values()) {
                 if (ChunkTrackerHolderWrapper.isWaitingForData((TileEntity) tile)) return true;
             }
@@ -351,6 +362,7 @@ public class FakeChunkManager {
         long pos = ChunkPos.toLong(chunk.xPosition, chunk.zPosition);
         everFake.add(pos);
         fakeChunks.put(pos, chunk);
+        ParticleGenerators.add(chunk);
         notifyAdded(chunk.xPosition, chunk.zPosition);
     }
 
@@ -397,6 +409,11 @@ public class FakeChunkManager {
             }
             iterator.remove();
         }
+    }
+
+    public static void tickParticleGenerators() {
+        FakeChunkManager manager = current;
+        if (manager != null) ParticleGenerators.tick(manager);
     }
 
     private void notifyAdded(int x, int z) {

@@ -14,6 +14,10 @@ public class BobbertConfig {
     @Config.RequiresWorldRestart
     public static boolean noBlockEntities = true;
 
+    @Config.Comment("The Particle Generators of Draconic Evolution keep running in chunks from the cache when they are closer than this, with their beams and cores. They stay as they were when you last saw them.\nAlso how far away you see the particles of all others, which is 16 chunks without this. In chunks.\n\nDisabled when at 0.")
+    @Config.RangeInt(min = 0, max = 96)
+    public static int particleGeneratorDistance = 32;
+
     @Config.Comment("Delays the unloading of chunks which are outside your view distance.\nSaves you from having to reload all chunks when leaving the area for a short moment (e.g. cut scenes).\nDoes not work across dimensions.")
     public static int unloadDelaySecs = 60;
 
@@ -49,6 +53,16 @@ public class BobbertConfig {
     @Config.Comment("Shows the average of several frames for terrain that is farther away than this, which removes the patterns and the flickering of blocks that are smaller than a pixel.\nNeeds Angelica. Not with shader packs. In chunks.\n\nDisabled when at 0.")
     @Config.RangeInt(min = 0, max = 96)
     public static int steadyDistance = 8;
+
+    @Config.Comment("Better Foliage has a texture with a single pixel, which turns off the mipmaps of all blocks, also when they are on in the video settings.\nThis keeps them on, which makes distant terrain a little smoother, mostly with simpleTexturesDistance. Used the next time that the game starts.")
+    public static boolean keepMipmaps = true;
+
+    @Config.Comment("Draws terrain in another order with shader packs, so that the graphics card works on fewer pixels that are hidden behind others.\nLooks the same. It measures now and then whether this helps where you are. Does less with the SDL_GPU renderer, which cannot measure that. Needs Angelica.")
+    public static boolean fasterShaderPacks = true;
+
+    @Config.Comment("Shader packs that are made from Complementary read block textures many times for each pixel. This reads them only once for terrain that is farther away than this, which looks almost the same.\nDoes nothing with other packs. Needs Angelica. In chunks.\n\nDisabled when at 0.")
+    @Config.RangeInt(min = 0, max = 96)
+    public static int simpleTexturesDistance = 8;
 
     @Config.Comment("How many times as many pieces of terrain Angelica prepares per frame.\nAt about 60 fps, 2 to 4 makes distant terrain appear two to four times sooner. Above 120 fps it hardly helps, and frames take longer while terrain appears.\nUsed the next time that you join a world.")
     @Config.RangeInt(min = 1, max = 8)

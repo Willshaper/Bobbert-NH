@@ -22,7 +22,11 @@ public class LateMixins implements ILateMixinLoader {
         if (loadedMods.contains("wayfarmap")) mixins.add("WayfarersMapMixin");
         if (loadedMods.contains("serverutilities")) mixins.add("ServerUtilitiesMixin");
         if (loadedMods.contains("hydroenergy")) mixins.add("HydroEnergyMixin");
-        if (loadedMods.contains("BetterFoliage")) mixins.add("BetterFoliageMixin");
+        if (loadedMods.contains("DraconicEvolution")) mixins.add("ParticleGeneratorMixin");
+        if (loadedMods.contains("BetterFoliage")) {
+            mixins.add("BetterFoliageMixin");
+            mixins.add("BetterFoliageCacheMixin");
+        }
         return mixins;
     }
 }

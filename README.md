@@ -60,6 +60,10 @@ In the mod list (Bobbert NH, Config) or in `config/bobbert.cfg`:
 | `simplePlantsDistance` | `16` | Leaves out grass, flowers and the leaves inside of trees that are farther away than this. Meadows look a bit less green from far away. `0` is off. |
 | `fadeFoliage` | `true` | Plants and what Better Foliage adds fade out over the last four chunks before the two distances above, instead of popping in. Looks best with `steadyDistance` on. |
 | `steadyDistance` | `8` | Shows the average of several frames for terrain farther away than this, which removes the patterns and the flickering of blocks smaller than a pixel. `0` is off. Does nothing while a shader pack is on. |
+| `particleGeneratorDistance` | `32` | The Particle Generators of Draconic Evolution keep running in saved chunks up to this far away, with their beams and cores. They stay as you last saw them. Also how far away you see the particles of all others (16 chunks without this). `0` is off. |
+| `keepMipmaps` | `true` | Better Foliage turns off the mipmaps of all blocks by accident. This keeps them on, which makes distant terrain a little smoother. Needs a restart. |
+| `fasterShaderPacks` | `true` | With a shader pack, the graphics card works on fewer pixels that are hidden behind others. Looks the same. It measures now and then whether this helps where you are, and only does it there. Does less with Angelica's SDL_GPU renderer, which cannot measure that. |
+| `simpleTexturesDistance` | `8` | Shader packs made from Complementary read block textures many times for each pixel. Beyond this many chunks they are read once, which looks almost the same. `0` is off. Does nothing with other packs. |
 | `terrainSpeed` | `1` | How many times as many pieces of terrain Angelica prepares per frame. If your game runs at about 60 fps, `2` to `4` makes distant terrain appear two to four times sooner. Above 120 fps it hardly helps, and frames take longer while terrain appears. |
 | `viewDistanceOverwrite` | `0` | View distance of singleplayer worlds. The mod only works in singleplayer when this is set. |
 
@@ -94,6 +98,17 @@ How long the graphics card worked on a frame, looking over a forest from above, 
 
 Measured on an RTX 4070 in a 1440x810 window with Better Foliage 2.1.0, without shaders. Less graphics memory is used
 too: at 96 chunks, terrain took 2.3 GB with both off and 1.4 GB with both on.
+
+With a shader pack, before and with `fasterShaderPacks`, `simpleTexturesDistance` and `keepMipmaps`:
+
+| Where | Render distance | Before | With all three |
+| --- | --- | --- | --- |
+| Forest from above | 64 | 17.9 ms | 10.7 ms |
+| Forest and snow from above | 64 | 20.8 ms | 12.0 ms |
+| Between GregTech machines | 64 | 8.6 ms | 7.6 ms |
+
+Measured with Angelica's OpenGL renderer on an RTX 4070 at 2560x1440 with NeonHorizons (Complementary Unbound with
+Euphoria Patches) and Better Foliage 2.1.0.
 
 ## Building
 

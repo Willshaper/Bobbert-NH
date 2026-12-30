@@ -1,5 +1,6 @@
 bobbert.general.enabled=Show saved chunks
 bobbert.general.noblockentities=Hide special models in saved chunks
+bobbert.general.particlegeneratordistance=Particle Generators run up to (chunks)
 bobbert.general.unloaddelaysecs=Unload delay (seconds)
 bobbert.general.spreadarrivingchunks=Unpack arriving chunks over several frames
 bobbert.general.cacheonleave=Save nearby chunks when leaving
@@ -10,6 +11,9 @@ bobbert.general.simpleplantsdistance=Simple plants beyond (chunks)
 bobbert.general.betterfoliagedistance=Better Foliage distance (chunks)
 bobbert.general.steadydistance=Average distant terrain over time beyond (chunks)
 bobbert.general.fadefoliage=Fade out plants and Better Foliage
+bobbert.general.keepmipmaps=Keep mipmaps on with Better Foliage
+bobbert.general.fastershaderpacks=Faster terrain with shader packs
+bobbert.general.simpletexturesdistance=Simple textures with shader packs beyond (chunks)
 bobbert.general.terrainspeed=Terrain building speed
 bobbert.general.maxrenderdistance=Highest render distance (chunks)
 bobbert.general.viewdistanceoverwrite=Singleplayer view distance (chunks)
